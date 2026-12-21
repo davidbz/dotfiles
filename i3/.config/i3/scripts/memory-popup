@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Top memory users popup for the polybar memory module, colored by pywal.
+
+Processes are grouped by program. Read-only; refreshes while open.
+Esc, q, a click outside or running it again: close.
+"""
+import os
+import re
+import threading
+
+from popuplib import GLib, Gtk, Popup, label, run
+
+WIDTH = 320
+TOP = 8
+REFRESH = 3  # seconds
+CHIP = "\U000f035b"
+# for these, the script they run says more than the program itself
+INTERPRETER = re.compile(r"(python|node|perl|ruby|bash|zsh|sh|java|bun)[\d.]*$")
+
+CSS = """
+.name {{ font-size: 13px; font-weight: 700; }}
+.sub {{ font-size: 11px; color: {muted}; }}
+.val {{ font-size: 12px; color: {primary}; }}
+progressbar trough {{ min-height: 5px; border: none; border-radius: 3px;
+                      background-color: alpha({muted}, 0.3); }}
+progressbar progress {{ min-height: 5px; border: none; border-radius: 3px;
+                        background-image: none; background-color: {primary}; }}
+"""
+
+
+def read(path):
+    try:
+        with open(path, errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def field(text, key):
+    m = re.search(rf"^{key}:\s+(\d+)", text, re.M)
+    return int(m[1]) if m else 0
+
+
+def program(pid):
+    comm = read(f"/proc/{pid}/comm").strip()
+    try:
+        exe = os.path.basename(os.readlink(f"/proc/{pid}/exe")).removesuffix(" (deleted)")
+    except OSError:  # another user's process
+        return comm
+    if INTERPRETER.match(exe):
+        args = read(f"/proc/{pid}/cmdline").split("\0")[1:]
+        if args and args[0] and not args[0].startswith("-"):
+            return os.path.basename(args[0]) or exe
+    return exe or comm
+
+
+def usage():
+    """(used KiB, total KiB, [(program, KiB, processes)] biggest first)"""
+    groups = {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        # Pss splits shared memory between its users, so groups add up fairly.
+        # It is private to the owner: for other users' processes count RssAnon.
+        kib = (field(read(f"/proc/{pid}/smaps_rollup"), "Pss")
+               or field(read(f"/proc/{pid}/status"), "RssAnon"))
+        if kib:
+            name = program(pid)
+            size, count = groups.get(name, (0, 0))
+            groups[name] = size + kib, count + 1
+    info = read("/proc/meminfo")
+    total = field(info, "MemTotal")
+    rows = sorted(((n, s, c) for n, (s, c) in groups.items()), key=lambda r: -r[1])
+    return total - field(info, "MemAvailable"), total, rows[:TOP]
+
+
+def human(kib):
+    return f"{kib / 2**20:.1f} GB" if kib >= 2**20 else f"{kib / 2**10:.0f} MB"
+
+
+class MemoryPopup(Popup):
+    def __init__(self):
+        super().__init__("memory-popup")
+        for w in self.root.get_children():  # the bar's clock is enough here
+            self.root.remove(w)
+        self.ticks = 0
+        self.busy = False
+        head = Gtk.Box()
+        head.set_size_request(WIDTH, -1)
+        title = label()
+        title.set_markup(f"<b>{CHIP}  Memory</b>")
+        self.total = label("", None, "val")
+        head.pack_start(title, False, False, 0)
+        head.pack_end(self.total, False, False, 0)
+        self.root.pack_start(head, False, False, 0)
+        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=10)
+        self.root.pack_start(self.body, False, False, 0)
+        self.draw(usage())
+
+    def draw(self, state):
+        self.busy = False
+        used, total, rows = state
+        self.total.set_text(f"{used / 2**20:.1f} / {total / 2**20:.0f} GB")
+        for w in self.body.get_children():
+            w.destroy()
+        for row in rows:
+            self.body.pack_start(self.row(total, *row), False, False, 0)
+        self.body.show_all()
+        if self.get_visible():
+            self.place()
+        return False
+
+    def row(self, total, name, kib, count):
+        line = Gtk.Box(spacing=8)
+        w = label(name, None, "name")
+        w.set_ellipsize(3)  # Pango.EllipsizeMode.END
+        w.set_max_width_chars(20)
+        line.pack_start(w, False, False, 0)
+        if count > 1:
+            line.pack_start(label(f"×{count}", None, "sub"), False, False, 0)
+        percent = 100 * kib / total
+        share = f"{percent:.0f}%" if percent >= 1 else "<1%"
+        line.pack_end(label(f"{human(kib)}  {share:>3}", None, "val"), False, False, 0)
+        bar = Gtk.ProgressBar()
+        bar.set_fraction(min(1, kib / total))
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.pack_start(line, False, False, 0)
+        box.pack_start(bar, False, False, 0)
+        return box
+
+    def on_tick(self, now):
+        self.ticks += 1
+        if self.ticks % REFRESH == 0 and not self.busy:
+            self.busy = True
+            threading.Thread(target=lambda: GLib.idle_add(self.draw, usage()),
+                             daemon=True).start()
+
+    def on_key_name(self, key, char):
+        if key in ("Escape", "q"):
+            self.destroy()
+
+
+if __name__ == "__main__":
+    run("memory-popup", MemoryPopup, CSS)

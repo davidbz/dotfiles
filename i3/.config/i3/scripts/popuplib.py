@@ -1,5 +1,5 @@
 """Shared base for the polybar popups (calendar-popup, world-clock, docker-popup,
-mic-popup, updates-popup, calcifer-popup):
+mic-popup, updates-popup, calcifer-popup, memory-popup):
 pywal colors, common styling, placement above the bar, and closing behavior."""
 import datetime as dt
 import fcntl
