@@ -1,0 +1,358 @@
+#!/usr/bin/env python3
+"""World clock popup for the polybar time module, colored by pywal.
+
+Scroll / Left / Right: look an hour back or ahead   Home or title click: now
+Pencil or e: edit (reorder, remove, add by typing a city, state or country)
+Esc: back, then close.   q, a click outside or running it again: close.
+
+Places are kept in ~/.config/world-clock.json.
+"""
+import datetime as dt
+import json
+import os
+from zoneinfo import ZoneInfo, available_timezones
+
+from popuplib import GLib, Gtk, Popup, button, label, run
+
+CONFIG = os.path.expanduser("~/.config/world-clock.json")
+DEFAULT = [["New York", "America/New_York"], ["Texas", "America/Chicago"]]
+WIDTH = 250      # content width, same as the calendar
+RESULTS = 6
+ICON = {"sun": "\U000f0599", "moon": "\U000f0594", "edit": "\U000f03eb",
+        "done": "\U000f012c", "up": "\U000f0143", "down": "\U000f0140",
+        "remove": "\U000f0156", "add": "\U000f0415"}
+
+# Names people search for that aren't time zone names.
+# States and countries with several zones use the one most people live in.
+ALIASES = {
+    "America/New_York": "Connecticut, Delaware, Florida, Georgia (US), Maine, Maryland, "
+        "Massachusetts, Michigan, New Hampshire, New Jersey, North Carolina, Ohio, "
+        "Pennsylvania, Rhode Island, South Carolina, Vermont, Virginia, West Virginia, "
+        "Atlanta, Boston, Miami, Orlando, Philadelphia, Pittsburgh, Charlotte, Washington DC",
+    "America/Indiana/Indianapolis": "Indiana",
+    "America/Kentucky/Louisville": "Kentucky",
+    "America/Chicago": "Texas, Alabama, Arkansas, Illinois, Iowa, Kansas, Louisiana, "
+        "Minnesota, Mississippi, Missouri, Nebraska, North Dakota, Oklahoma, South Dakota, "
+        "Tennessee, Wisconsin, Austin, Dallas, Fort Worth, Houston, San Antonio, Nashville, "
+        "New Orleans, Minneapolis, Kansas City, St. Louis",
+    "America/Denver": "Colorado, Montana, New Mexico, Utah, Wyoming, El Paso, "
+        "Salt Lake City, Albuquerque",
+    "America/Boise": "Idaho",
+    "America/Phoenix": "Arizona",
+    "America/Los_Angeles": "California, Nevada, Oregon, Washington State, San Francisco, "
+        "San Diego, San Jose, Silicon Valley, Seattle, Portland, Las Vegas",
+    "America/Anchorage": "Alaska",
+    "Pacific/Honolulu": "Hawaii",
+    "America/Toronto": "Ottawa, Montreal, Quebec",
+    "America/Vancouver": "British Columbia",
+    "America/Edmonton": "Calgary, Alberta",
+    "America/Sao_Paulo": "Brazil, Rio de Janeiro",
+    "America/Argentina/Buenos_Aires": "Argentina",
+    "America/Mexico_City": "Mexico",
+    "Asia/Jerusalem": "Israel, Tel Aviv, Haifa, Beersheba, Eilat",
+    "Asia/Kolkata": "India, Mumbai, Delhi, Bangalore, Hyderabad, Chennai, Pune",
+    "Asia/Shanghai": "China, Beijing, Shenzhen, Guangzhou",
+    "Asia/Tokyo": "Japan, Osaka, Kyoto",
+    "Asia/Seoul": "South Korea",
+    "Asia/Dubai": "UAE, Abu Dhabi",
+    "Asia/Ho_Chi_Minh": "Vietnam, Hanoi",
+    "Asia/Bangkok": "Thailand",
+    "Asia/Manila": "Philippines",
+    "Australia/Sydney": "Canberra",
+    "Pacific/Auckland": "New Zealand, Wellington",
+    "Europe/London": "UK, England, Scotland, Edinburgh, Manchester",
+    "Europe/Dublin": "Ireland",
+    "Europe/Paris": "France, Lyon",
+    "Europe/Berlin": "Germany, Munich, Frankfurt, Hamburg",
+    "Europe/Amsterdam": "Netherlands",
+    "Europe/Madrid": "Spain, Barcelona",
+    "Europe/Lisbon": "Portugal",
+    "Europe/Rome": "Italy, Milan",
+    "Europe/Zurich": "Switzerland, Geneva",
+    "Europe/Athens": "Greece",
+    "Europe/Kyiv": "Ukraine",
+    "Europe/Warsaw": "Poland, Krakow",
+    "Africa/Johannesburg": "South Africa, Cape Town",
+    "UTC": "UTC, GMT",
+}
+REGIONS = ("Africa/", "America/", "Antarctica/", "Arctic/", "Asia/", "Atlantic/",
+           "Australia/", "Europe/", "Indian/", "Pacific/")
+
+CSS = """
+.place {{ font-size: 14px; font-weight: 700; }}
+.sub {{ font-size: 11px; color: {muted}; }}
+.time {{ font-size: 20px; font-weight: 800; color: {primary}; }}
+.sky {{ font-size: 15px; color: {accent}; }}
+.shifted label {{ color: {accent}; }}
+.tool {{ padding: 4px 6px; }}
+.tool label {{ font-size: 15px; color: {accent}; }}
+.tool:disabled label {{ color: alpha({muted}, 0.4); }}
+.wide label {{ font-size: 13px; color: {accent}; }}
+.search {{ font-size: 14px; padding: 6px 10px; border-radius: 8px;
+           background-color: alpha({muted}, 0.2); }}
+.result {{ padding: 5px 10px; }}
+.result.picked {{ background-color: {primary}; }}
+.result.picked label {{ color: {bg}; }}
+"""
+
+
+def load():
+    try:
+        with open(CONFIG) as f:
+            places = [[str(name), str(zone)] for name, zone in json.load(f)]
+        for _, zone in places:
+            ZoneInfo(zone)
+        return places
+    except FileNotFoundError:
+        return [list(p) for p in DEFAULT]
+    except (OSError, ValueError, TypeError, KeyError):
+        # unreadable: keep a copy, so the next edit can't destroy it
+        try:
+            os.replace(CONFIG, CONFIG + ".bad")
+        except OSError:
+            pass
+        return [list(p) for p in DEFAULT]
+
+
+def save(places):
+    tmp = CONFIG + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(places, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    os.replace(tmp, CONFIG)
+
+
+def all_places():
+    # one entry per name: tzdata has old duplicates, and ALIASES wins over it
+    found = {z.rsplit("/", 1)[1].replace("_", " "): z
+             for z in sorted(available_timezones()) if z.startswith(REGIONS)}
+    for zone, names in ALIASES.items():
+        found.update((n.strip(), zone) for n in names.split(","))
+    return sorted(found.items())
+
+
+def search(places, query):
+    q = query.strip().lower().replace("-", " ")
+    if not q:
+        return []
+    ranked = []
+    for name, zone in places:
+        n = name.lower().replace("-", " ")
+        if q in n:
+            rank = 0 if n == q else 1 if n.startswith(q) else 2 if f" {q}" in n else 3
+            ranked.append((rank, name, zone))
+    return [(name, zone) for _, name, zone in sorted(ranked)[:RESULTS]]
+
+
+def difference(there, here):
+    """'+2h', '-7h', '+3:30h' or 'same time', plus the weekday if it differs."""
+    minutes = int((there.utcoffset() - here.utcoffset()).total_seconds()) // 60
+    if minutes:
+        h, m = divmod(abs(minutes), 60)
+        text = f"{'+' if minutes > 0 else '-'}{h}{f':{m:02}' if m else ''}h"
+    else:
+        text = "same time"
+    days = (there.date() - here.date()).days
+    return text + {0: "", 1: " · tomorrow", -1: " · yesterday"}[days]
+
+
+class WorldClock(Popup):
+    def __init__(self):
+        super().__init__("world-clock")
+        self.places = load()
+        self.index = None
+        self.mode = "view"   # view, edit or add
+        self.hours = 0
+        self.query = ""
+        self.results = []
+        self.picked = 0
+        self.rows = []
+
+        nav = Gtk.Box()
+        nav.set_size_request(WIDTH, -1)
+        self.title = button("", self.go_now)
+        self.title.set_name("title")
+        self.edit = button("", self.toggle_edit, "nav")
+        nav.pack_start(self.title, False, False, 0)
+        nav.pack_end(self.edit, False, False, 0)
+        self.root.pack_start(nav, False, False, 0)
+        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=6)
+        self.root.pack_start(self.body, False, False, 0)
+        self.draw()
+
+    # drawing
+
+    def draw(self):
+        for w in self.body.get_children():
+            w.destroy()
+        self.rows = []
+        self.edit.set_label(ICON["edit"] if self.mode == "view" else ICON["done"])
+        if self.mode == "add":
+            self.draw_search()
+        else:
+            for i, (name, zone) in enumerate(self.places):
+                self.body.pack_start(self.row(i, name, zone), False, False, 0)
+            if self.mode == "edit" or not self.places:
+                self.body.pack_start(button(f"{ICON['add']} Add a place", self.start_add,
+                                            "wide"), False, False, 0)
+        self.refresh()
+        self.body.show_all()
+        if self.get_visible():
+            self.place()
+
+    def row(self, i, name, zone):
+        row = Gtk.Box(spacing=10, margin_start=10, margin_end=4)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        title = label(name, None, "place")
+        title.set_ellipsize(3)  # Pango.EllipsizeMode.END
+        title.set_max_width_chars(14)
+        sub = label("", None, "sub")
+        for w in (title, sub):
+            w.set_xalign(0)
+            text.pack_start(w, False, False, 0)
+        row.pack_start(text, True, True, 0)
+        if self.mode == "edit":
+            tools = Gtk.Box(valign=Gtk.Align.CENTER)
+            up = button(ICON["up"], lambda: self.reorder(i, -1), "tool")
+            down = button(ICON["down"], lambda: self.reorder(i, 1), "tool")
+            up.set_sensitive(i > 0)
+            down.set_sensitive(i < len(self.places) - 1)
+            for b in (up, down, button(ICON["remove"], lambda: self.remove(i), "tool")):
+                tools.pack_start(b, False, False, 0)
+            row.pack_end(tools, False, False, 0)
+            self.rows.append((ZoneInfo(zone), sub, None, None))
+        else:
+            time, sky = label("", None, "time"), label("", None, "sky")
+            row.pack_end(time, False, False, 0)
+            row.pack_end(sky, False, False, 0)
+            self.rows.append((ZoneInfo(zone), sub, time, sky))
+        return row
+
+    def draw_search(self):
+        text = f"{self.query}▏" if self.query else "▏City, state or country"
+        box = label(text, None, "search")
+        box.set_xalign(0)
+        box.set_ellipsize(1)  # Pango.EllipsizeMode.START
+        self.body.pack_start(box, False, False, 0)
+        found = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        for i, (name, zone) in enumerate(self.results):
+            b = Gtk.Button(can_focus=False)
+            line = Gtk.Box(spacing=8)
+            title = label(name, None, "place")
+            title.set_ellipsize(3)
+            title.set_xalign(0)
+            line.pack_start(title, True, True, 0)
+            line.pack_end(label(f"{dt.datetime.now(ZoneInfo(zone)):%H:%M}", None, "sub"),
+                          False, False, 0)
+            b.add(line)
+            b.get_style_context().add_class("result")
+            if i == self.picked:
+                b.get_style_context().add_class("picked")
+            b.connect("clicked", lambda _b, n=i: self.pick(n))
+            found.pack_start(b, False, False, 0)
+        if self.query.strip() and not self.results:
+            found.pack_start(label("No match. Try a big city nearby.", None, "sub"),
+                             False, False, 4)
+        self.body.pack_start(found, False, False, 0)
+
+    def refresh(self):
+        here = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=self.hours)).astimezone()
+        style = self.title.get_style_context()
+        (style.add_class if self.hours else style.remove_class)("shifted")
+        if self.mode == "view" and self.hours:
+            self.title.set_label(f"{here:%a %H:%M} ({self.hours:+}h)")
+        else:
+            self.title.set_label({"view": "World clock", "edit": "Edit places",
+                                  "add": "Add a place"}[self.mode])
+        for zone, sub, time, sky in self.rows:
+            there = here.astimezone(zone)
+            sub.set_text(difference(there, here))
+            if time:
+                time.set_text(f"{there:%H:%M}")
+                sky.set_text(ICON["sun" if 6 <= there.hour < 18 else "moon"])
+
+    def on_tick(self, now):
+        self.refresh()
+
+    # actions
+
+    def later(self):
+        """Redraw once the click is over, as it may destroy the clicked button."""
+        GLib.idle_add(self.draw)
+
+    def go(self, mode):
+        self.mode, self.hours = mode, 0
+        self.query, self.results, self.picked = "", [], 0
+        self.later()
+
+    def toggle_edit(self):
+        self.go({"view": "edit", "edit": "view", "add": "edit"}[self.mode])
+
+    def start_add(self):
+        self.index = self.index or all_places()
+        self.go("add")
+
+    def go_now(self):
+        self.hours = 0
+        self.refresh()
+
+    def shift(self, hours):
+        if self.mode == "view":
+            self.hours = max(-168, min(168, self.hours + hours))
+            self.refresh()
+
+    def reorder(self, i, step):
+        p = self.places
+        p[i], p[i + step] = p[i + step], p[i]
+        save(p)
+        self.later()
+
+    def remove(self, i):
+        del self.places[i]
+        save(self.places)
+        self.later()
+
+    def pick(self, i):
+        place = list(self.results[i])
+        if place not in self.places:
+            self.places.append(place)
+            save(self.places)
+        self.go("edit")
+
+    def on_scroll_step(self, step):
+        self.shift(step)
+
+    def on_key_name(self, key, char):
+        if self.mode == "add":
+            self.search_key(key, char)
+        elif key == "q" or key == "Escape" and self.mode == "view":
+            self.destroy()
+        elif key == "Escape":
+            self.go("view")
+        elif key == "e":
+            self.toggle_edit()
+        elif key in ("a", "plus"):
+            self.start_add()
+        elif key in ("Home", "t"):
+            self.go_now()
+        elif key in ("Left", "h", "Right", "l"):
+            self.shift(-1 if key in ("Left", "h") else 1)
+
+    def search_key(self, key, char):
+        if key == "Escape":
+            self.go("edit")
+        elif key in ("Return", "KP_Enter"):
+            if self.results:
+                self.pick(self.picked)
+        elif key in ("Up", "Down"):
+            if self.results:
+                self.picked = (self.picked + (1 if key == "Down" else -1)) % len(self.results)
+                self.draw()
+        elif key == "BackSpace" or char:
+            self.query = self.query[:-1] if key == "BackSpace" else self.query + char
+            self.results, self.picked = search(self.index, self.query), 0
+            self.draw()
+
+
+if __name__ == "__main__":
+    run("world-clock", WorldClock, CSS)

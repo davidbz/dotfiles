@@ -1,60 +1,53 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# Bootstrap: install packages, oh-my-zsh, then symlink every package into ~ with GNU Stow.
+#   ./install.sh               everything
+#   ./install.sh --links-only  only (re)create the symlinks
+set -euo pipefail
 
-if [[ $EUID -eq 0 ]]; then
-  echo "This script must NOT be run as root"
-  exit 1
-fi
+DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+PACKAGES=(i3 picom polybar rofi dunst kitty wal zsh bin)
 
-readonly SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
+[[ $EUID -ne 0 ]] || { echo "Run as your user, not root." >&2; exit 1; }
 
-echo "Refreshing pacman keys"
-sudo pacman-key --refresh-keys
+list() { grep -Ev '^\s*(#|$)' "$DIR/packages/$1"; }
 
-echo "Refreshing mirrors"
-sudo pacman -Sy
+install_packages() {
+  echo ":: pacman packages"
+  list pacman.txt | sudo pacman -S --needed --noconfirm -
 
-sudo pacman -S git \
-               tar \
-               unzip \
-               vim \
-               htop \
-               curl \
-               wget \
-               strace \
-               ltrace \
-               ttf-dejavu \
-               gdb \
-               base-devel \
-               cmake \
-               docker \
-               openssh \
-               nodejs \
-               go \
-               zsh \
-               powerline-fonts \
-               kitty \
-               deepin-screenshot \
-               parcellite \
-               fzf \
-               screen \
-               linux-firmware \
-               ntp
+  if ! command -v yay >/dev/null; then
+    echo ":: building yay"
+    tmp=$(mktemp -d)
+    git clone --depth 1 https://aur.archlinux.org/yay-bin.git "$tmp/yay"
+    (cd "$tmp/yay" && makepkg -si --noconfirm)
+    rm -rf "$tmp"
+  fi
+  echo ":: AUR packages"
+  list aur.txt | yay -S --needed --noconfirm -
 
-echo "Cleaning up cache"
-sudo pacman -Sc
+  if [[ ! -d ~/.oh-my-zsh ]]; then
+    echo ":: oh-my-zsh"
+    git clone --depth 1 https://github.com/ohmyzsh/ohmyzsh.git ~/.oh-my-zsh
+  fi
+  local tab=~/.oh-my-zsh/custom/plugins/fzf-tab
+  [[ -d $tab ]] || git clone --depth 1 https://github.com/Aloxaf/fzf-tab "$tab"
+}
 
-# Deploy yay
-if ! pacman -Q yay > /dev/null 2>&1; then
-    pushd /tmp/
-    git clone https://aur.archlinux.org/yay.git
-    cd yay
-    makepkg -si --noconfirm
-    popd
-    rm -rf /tmp/yay
-fi
+link() {
+  echo ":: linking ${PACKAGES[*]}"
+  # Stow refuses to overwrite real files; move those aside first.
+  # (conflict message formats: stow 2.3, then 2.4)
+  local conflicts
+  conflicts=$(stow -d "$DIR" -t ~ -n -R "${PACKAGES[@]}" 2>&1 |
+    sed -nE 's/.*existing target is [^:]*: (.+)$/\1/p
+             s/.*over existing target ([^ ]+) since.*/\1/p') || true
+  for c in $conflicts; do
+    echo "   moving ~/$c -> ~/$c.orig"
+    mv ~/"$c" ~/"$c.orig"
+  done
+  stow -d "$DIR" -t ~ -R "${PACKAGES[@]}"
+}
 
-# Copy dotfiles
-echo "Deploying dotfiles"
-cp -r ${SCRIPT_DIR}/hostfiles/. ~/
-
-echo "All done!"
+[[ ${1:-} == --links-only ]] || install_packages
+link
+echo ":: done (log out and back in, or \$mod+Shift+r to restart i3)"

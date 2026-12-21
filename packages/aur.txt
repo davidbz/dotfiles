@@ -1,0 +1,4 @@
+# AUR packages (yay -S --needed)
+python-pywal
+i3lock-color
+betterlockscreen

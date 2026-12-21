@@ -1,0 +1,106 @@
+#!/usr/bin/env -S python3 -W ignore::DeprecationWarning
+"""Keyboard language for polybar (custom/script with tail = true).
+
+Prints EN or the Hebrew label, and flashes a large popup mid-screen on every switch.
+Tells the layouts apart by writing direction, so it fits us + il only.
+`lang-status --next` switches to the other layout (polybar click).
+"""
+import ctypes
+import os
+import sys
+
+HEBREW_COLOR = os.environ.get("HEBREW_COLOR", "#ADCF90")
+SHOW_MS = 700
+WIDTH, HEIGHT = 190, 140  # fits 72px text
+
+
+def next_layout():
+    x = ctypes.CDLL("libX11.so.6")
+    x.XOpenDisplay.restype = ctypes.c_void_p
+    display = ctypes.c_void_p(x.XOpenDisplay(None))
+    if not display:
+        sys.exit("lang-status: no X display")
+    state = (ctypes.c_ubyte * 64)()  # XkbStateRec: group, locked_group, ...
+    use_core_kbd = 0x100
+    x.XkbGetState(display, use_core_kbd, state)
+    x.XkbLockGroup(display, use_core_kbd, 0 if state[1] else 1)
+    x.XCloseDisplay(display)
+
+
+if "--next" in sys.argv[1:]:
+    next_layout()
+    sys.exit()
+
+import cairo
+from popuplib import Gdk, GLib, Gtk, label, palette
+from gi.repository import Pango
+
+CSS = """
+window {{ background-color: {bg}; }}
+#lang {{ font-family: "JetBrainsMono Nerd Font", "DejaVu Sans"; font-size: 72px;
+         font-weight: 800; color: {primary}; }}
+#lang.hebrew {{ color: {accent}; }}
+"""
+
+
+class Indicator:
+    def __init__(self):
+        self.timer = 0
+        self.css = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), self.css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+        self.text = label("", "lang")
+        self.win = Gtk.Window(type=Gtk.WindowType.POPUP)  # never takes focus
+        self.win.set_wmclass("lang-popup", "Lang-popup")
+        self.text.set_size_request(WIDTH, HEIGHT)
+        self.win.add(self.text)
+        self.text.show()
+        self.win.realize()
+        self.win.input_shape_combine_region(cairo.Region())  # clicks pass through
+
+        self.keymap = Gdk.Keymap.get_for_display(Gdk.Display.get_default())
+        self.hebrew = self.is_hebrew()
+        self.keymap.connect("direction-changed", self.changed)
+        self.keymap.connect("keys-changed", self.changed)
+        self.print()
+
+    def is_hebrew(self):
+        return self.keymap.get_direction() == Pango.Direction.RTL
+
+    def print(self):
+        # polybar draws letters left to right, so the Hebrew is written reversed
+        print(f"%{{F{HEBREW_COLOR}}}\u05d1\u05e2%{{F-}}" if self.hebrew else "EN", flush=True)
+
+    def changed(self, *_):
+        if self.is_hebrew() == self.hebrew:
+            return
+        self.hebrew = not self.hebrew
+        self.print()
+        self.flash()
+
+    def flash(self):
+        self.css.load_from_data(CSS.format(**palette()).encode())  # current wallpaper colors
+        self.text.set_text("\u05e2\u05d1" if self.hebrew else "EN")
+        style = self.text.get_style_context()
+        (style.add_class if self.hebrew else style.remove_class)("hebrew")
+        display = Gdk.Display.get_default()
+        _, x, y = display.get_default_seat().get_pointer().get_position()
+        area = display.get_monitor_at_point(x, y).get_geometry()
+        self.win.move(area.x + (area.width - WIDTH) // 2,
+                      area.y + (area.height - HEIGHT) // 2)
+        self.win.show()
+        if self.timer:
+            GLib.source_remove(self.timer)
+        self.timer = GLib.timeout_add(SHOW_MS, self.hide)
+
+    def hide(self):
+        self.timer = 0
+        self.win.hide()
+        return False
+
+
+parent = os.getppid()
+indicator = Indicator()
+# stop if polybar died
+GLib.timeout_add_seconds(3, lambda: os.getppid() == parent or Gtk.main_quit() or False)
+Gtk.main()

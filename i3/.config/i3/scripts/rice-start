@@ -1,0 +1,32 @@
+#!/bin/sh
+# Session look, run by i3 at login and on restart ($mod+Shift+r; not on reload):
+# wallpaper -> pywal colors -> picom -> polybar (falls back to i3bar if polybar is missing)
+WALL=$(cat ~/.cache/wal/wal 2>/dev/null)
+[ -f "$WALL" ] || WALL="$HOME/howls-castle.jpg"
+feh --no-fehbg --bg-fill "$WALL"
+
+# First run with pywal: generate colors, then reload i3 so it picks up the
+# window colors (a reload does not re-run exec_always, so no loop).
+if command -v wal >/dev/null && [ ! -f ~/.cache/wal/colors-i3.conf ]; then
+  wal -q -n -i "$WALL" && i3-msg -q reload
+fi
+
+pkill -f '/autotiling$|bin/autotiling'
+command -v autotiling >/dev/null && { autotiling >/dev/null 2>&1 & }
+
+pkill -x picom
+while pgrep -x picom >/dev/null; do sleep 0.1; done
+command -v picom >/dev/null && picom -b --config ~/.config/picom/picom.conf
+
+# Restart picom on returning to this VT (it can freeze after Ctrl+Alt+Fn)
+pkill -f 'i3/scripts/picom-vt-watch'; pkill -f 'gdbus monitor --system --dest org.freedesktop.login1'
+~/.config/i3/scripts/picom-vt-watch >/dev/null 2>&1 &
+
+if command -v polybar >/dev/null; then
+  i3-msg -q bar mode invisible fallback_bar
+  pkill -x polybar
+  while pgrep -x polybar >/dev/null; do sleep 0.1; done
+  polybar main >~/.cache/polybar.log 2>&1 &
+else
+  i3-msg -q bar mode dock fallback_bar
+fi

@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Running containers popup for the polybar docker module, colored by pywal.
+
+Read-only; refreshes while open. Esc, q, a click outside or running it again: close.
+"""
+import json
+import re
+import subprocess
+import threading
+
+from popuplib import GLib, Gtk, Popup, label, run
+
+WIDTH = 300
+MAX_ROWS = 12
+REFRESH = 3  # seconds
+WHALE = "\U000f0868"
+
+CSS = """
+.name {{ font-size: 14px; font-weight: 700; }}
+.sub {{ font-size: 11px; color: {muted}; }}
+.up {{ font-size: 12px; color: {primary}; }}
+.warn {{ font-size: 12px; font-weight: 700; color: {accent}; }}
+"""
+
+
+def containers():
+    """(rows, message): message explains an empty list."""
+    try:
+        # docker is socket-activated: asking a stopped daemon would start it
+        if subprocess.run(["systemctl", "is-active", "-q", "docker.service"],
+                          timeout=3).returncode:
+            return [], "Docker is not running"
+        out = subprocess.run(["docker", "ps", "--format", "{{json .}}"], text=True,
+                             capture_output=True, timeout=3, check=True).stdout
+        rows = [json.loads(line) for line in out.splitlines() if line.strip()]
+        return ([(r["Names"], r["Image"], r["Status"], ports(r["Ports"])) for r in rows],
+                "No containers running")
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        return [], "Docker is not answering"
+
+
+def ports(text):
+    """Published host ports: '0.0.0.0:8080->80/tcp, [::]:8080->80/tcp' -> ':8080'."""
+    return " ".join(dict.fromkeys(
+        f":{p}" for p in re.findall(r":(\d+(?:-\d+)?)->", text)))
+
+
+class DockerPopup(Popup):
+    def __init__(self):
+        super().__init__("docker-popup")
+        for w in self.root.get_children():  # the bar's clock is enough here
+            self.root.remove(w)
+        self.ticks = 0
+        self.busy = False
+        self.title = label("", "title")
+        self.title.set_xalign(0)
+        self.title.set_size_request(WIDTH, -1)
+        self.root.pack_start(self.title, False, False, 0)
+        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=10)
+        self.root.pack_start(self.body, False, False, 0)
+        self.state = None
+        self.draw(containers())
+
+    def draw(self, state):
+        self.busy = False
+        if state == self.state:
+            return False
+        self.state = state
+        rows, message = state
+        self.title.set_markup(f"<b>{WHALE}  Containers</b>")
+        for w in self.body.get_children():
+            w.destroy()
+        for row in rows[:MAX_ROWS]:
+            self.body.pack_start(self.row(*row), False, False, 0)
+        extra = len(rows) - MAX_ROWS
+        note = message if not rows else f"+{extra} more" if extra > 0 else ""
+        if note:
+            w = label(note, None, "sub")
+            w.set_xalign(0)
+            self.body.pack_start(w, False, False, 0)
+        self.body.show_all()
+        if self.get_visible():
+            self.place()
+        return False
+
+    def row(self, name, image, status, published):
+        row = Gtk.Box(spacing=12)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        for value, style in ((name, "name"), (f"{image}  {published}".strip(), "sub")):
+            w = label(value, None, style)
+            w.set_xalign(0)
+            w.set_ellipsize(3)  # Pango.EllipsizeMode.END
+            w.set_max_width_chars(28)
+            text.pack_start(w, False, False, 0)
+        row.pack_start(text, True, True, 0)
+        bad = "unhealthy" in status or "Paused" in status or "Restarting" in status
+        short = re.sub(r"^Up (About )?| \(healthy\)", "", status)
+        row.pack_end(label(short, None, "warn" if bad else "up"), False, False, 0)
+        return row
+
+    def on_tick(self, now):
+        self.ticks += 1
+        if self.ticks % REFRESH == 0 and not self.busy:
+            self.busy = True
+            threading.Thread(target=lambda: GLib.idle_add(self.draw, containers()),
+                             daemon=True).start()
+
+    def on_key_name(self, key, char):
+        if key in ("Escape", "q"):
+            self.destroy()
+
+
+if __name__ == "__main__":
+    run("docker-popup", DockerPopup, CSS)

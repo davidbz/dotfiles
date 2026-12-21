@@ -1,0 +1,3 @@
+@import "~/.config/rofi/tiles.rasi"
+window   { width: 840px; }
+listview { columns: 6; }

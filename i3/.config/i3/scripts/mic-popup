@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Microphone and camera popup for the polybar mic and cam modules, colored by pywal.
+
+Lists the programs capturing a microphone or using a camera. The button or m mutes or unmutes
+every microphone. Esc, q, a click outside or running it again: close.
+"""
+import subprocess
+import threading
+
+import camlib
+import miclib
+from popuplib import GLib, Gtk, Popup, button, label, run
+
+WIDTH = 300
+MIC, MIC_OFF, CAMERA = "\U000f036c", "\U000f036d", "\U000f0567"
+
+CSS = """
+.name {{ font-size: 14px; font-weight: 700; }}
+.sub {{ font-size: 11px; color: {muted}; }}
+.live {{ font-size: 12px; font-weight: 700; color: #ff6b6b; }}
+.wide {{ background-color: alpha({primary}, 0.12); padding: 7px 10px; }}
+.wide label {{ font-size: 13px; color: {primary}; }}
+"""
+
+
+def read():
+    """(programs, all muted), or None if PipeWire doesn't answer."""
+    try:
+        mics = miclib.microphones()
+        used = [(f"{MIC}  {name}", *rest) for name, *rest in miclib.streams(mics) + miclib.direct()]
+        used += [(f"{CAMERA}  {name}", camera, False) for name, camera in camlib.users()]
+        return used, miclib.all_muted(mics)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        return None
+
+
+class MicPopup(Popup):
+    def __init__(self):
+        super().__init__("mic-popup")
+        for w in self.root.get_children():  # the bar's clock is enough here
+            self.root.remove(w)
+        self.title = label("", "title")
+        self.title.set_xalign(0)
+        self.title.set_size_request(WIDTH, -1)
+        self.title.set_markup(f"<b>Microphone and camera</b>")
+        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=10)
+        self.toggle = button("", self.toggle_mute, "wide")
+        self.toggle.set_margin_top(12)
+        for w in (self.title, self.body, self.toggle):
+            self.root.pack_start(w, False, False, 0)
+        self.busy = False
+        self.state = ()
+        self.draw(read())
+
+    def draw(self, state):
+        self.busy = False
+        if state == self.state:
+            return False
+        self.state = state
+        users, muted = state or ([], False)
+        for w in self.body.get_children():
+            w.destroy()
+        for user in users:
+            self.body.pack_start(self.row(*user), False, False, 0)
+        if not users:
+            w = label("No program is using them" if state else "Sound system is not answering",
+                      None, "sub")
+            w.set_xalign(0)
+            self.body.pack_start(w, False, False, 0)
+        self.toggle.set_label(f"{MIC}  Unmute microphones" if muted
+                              else f"{MIC_OFF}  Mute all microphones")
+        self.toggle.set_sensitive(state is not None)
+        self.body.show_all()
+        if self.get_visible():
+            self.place()
+        return False
+
+    def row(self, name, mic, muted):
+        row = Gtk.Box(spacing=12)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        for value, style in ((name, "name"), (mic, "sub")):
+            w = label(value, None, style)
+            w.set_xalign(0)
+            w.set_ellipsize(3)  # Pango.EllipsizeMode.END
+            w.set_max_width_chars(34)
+            text.pack_start(w, False, False, 0)
+        row.pack_start(text, True, True, 0)
+        row.pack_end(label("muted" if muted else "live", None, "sub" if muted else "live"),
+                     False, False, 0)
+        return row
+
+    def refresh(self, before=None):
+        def work():
+            try:
+                if before:
+                    before()
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+                pass
+            GLib.idle_add(self.draw, read())
+        self.busy = True
+        threading.Thread(target=work, daemon=True).start()
+
+    def toggle_mute(self):
+        if self.state and not self.busy:
+            mute = not self.state[1]
+            self.refresh(lambda: miclib.mute_all(mute))
+
+    def on_tick(self, now):
+        if not self.busy:
+            self.refresh()
+
+    def on_key_name(self, key, char):
+        if key in ("Escape", "q"):
+            self.destroy()
+        elif key == "m":
+            self.toggle_mute()
+
+
+if __name__ == "__main__":
+    run("mic-popup", MicPopup, CSS)

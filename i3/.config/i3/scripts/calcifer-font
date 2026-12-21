@@ -1,0 +1,50 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# dependencies = ["fonttools"]
+# ///
+"""Build ~/.local/share/fonts/Calcifer.otf from calciferlib. Only needed once, or
+after changing his shape; then restart polybar."""
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import calciferlib as c
+from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.t2CharStringPen import T2CharStringPen
+
+OUT = os.path.expanduser("~/.local/share/fonts/Calcifer.otf")
+glyphs, widths, cmap = {}, {}, {}
+
+
+def add(name, contours, width):
+    pen = T2CharStringPen(width, None)
+    for start, *curves in contours:
+        pen.moveTo(start)
+        for curve in curves:
+            pen.curveTo(*curve)
+        pen.closePath()
+    glyphs[name], widths[name] = pen.getCharString(), (width, 0)
+
+
+add(".notdef", [], 1000)
+for mood in c.MOODS:
+    for frame in range(c.FRAMES):
+        for layer, contours in c.shapes(mood, frame).items():
+            name = f"{mood}{frame}.{layer}"
+            add(name, contours, 1000)
+            cmap[c.codepoint(mood, frame, layer)] = name
+
+fb = FontBuilder(1000, isTTF=False)
+fb.setupGlyphOrder(list(glyphs))
+fb.setupCharacterMap(cmap)
+fb.setupCFF("Calcifer", {"FullName": "Calcifer"}, glyphs, {})
+fb.setupHorizontalMetrics(widths)
+fb.setupHorizontalHeader(ascent=1000, descent=0)
+fb.setupNameTable({"familyName": "Calcifer", "styleName": "Regular"})
+fb.setupOS2(sTypoAscender=1000, sTypoDescender=0, usWinAscent=1000, usWinDescent=0)
+fb.setupPost()
+os.makedirs(os.path.dirname(OUT), exist_ok=True)
+fb.save(OUT)
+subprocess.run(["fc-cache", "-f", os.path.dirname(OUT)], check=True)
+print(OUT)

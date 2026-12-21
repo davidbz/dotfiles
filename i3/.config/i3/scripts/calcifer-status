@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Calcifer for polybar (custom/script with tail = true): sleepy when idle,
+blazing under CPU or GPU load, red when hot. Needs the font from calcifer-font."""
+import os
+import signal
+import sys
+import time
+
+import calciferlib as c
+
+FONT = os.environ.get("FONT", "5")  # polybar's %{T} number, font-4 = 5
+BACK = os.environ.get("BACK_COLOR", "-")  # the island behind him
+# polybar skips zero-width glyphs, so step back to draw each layer over the last,
+# without a background, which would cover the layers below
+OVER = f"%{{O-{os.environ.get('SIZE', '24')}}}"
+STEPS = {"sleepy": ((0, 1), 1.5), "awake": ((0, 1, 2, 1, 0, 2, 1, 3), .5),
+         "blazing": ((0, 1, 2, 3), .2)}  # frames, seconds per frame
+
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+parent = os.getppid()
+system, him = c.System(), c.Mood()
+step, sampled = 0, 0.0
+while os.getppid() == parent:  # stop if polybar died
+    if time.monotonic() - sampled >= 1:
+        sampled = time.monotonic()
+        him.update(system.sample())
+    frames, wait = STEPS[him.mood]
+    frame = frames[step % len(frames)]
+    paint = c.colors(him.mood, him.hot)
+    text = OVER.join(f"%{{F{paint[l]}}}{chr(c.codepoint(him.mood, frame, l))}%{{B-}}"
+                     for l in c.LAYERS)
+    try:
+        print(f"%{{T{FONT}}}{text}%{{F-}}%{{T-}}%{{B{BACK}}}", flush=True)
+    except BrokenPipeError:
+        os._exit(0)
+    step += 1
+    time.sleep(wait)

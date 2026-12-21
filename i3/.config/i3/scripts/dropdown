@@ -1,0 +1,6 @@
+#!/bin/sh
+# Toggle the drop-down kitty (instance "dropdown"); start it if not running.
+if xdotool search --classname '^dropdown$' >/dev/null 2>&1; then
+  exec i3-msg -q '[instance="^dropdown$"] scratchpad show, move position center'
+fi
+exec kitty --name dropdown

@@ -1,0 +1,48 @@
+# Official repo packages (pacman -S --needed)
+# core
+git
+stow
+# window manager + session
+i3-wm
+i3blocks
+picom
+polybar
+rofi
+dunst
+libnotify
+autotiling
+autorandr
+dex
+polkit-gnome
+xorg-setxkbmap
+xorg-xset
+xorg-xrandr
+xorg-xprop
+xdotool
+xclip
+feh
+scrot
+playerctl
+alsa-utils
+libpulse
+jq
+pacman-contrib
+# python popups/status scripts
+python-gobject
+python-cairo
+python-i3ipc
+gtk3
+# terminal + shell
+kitty
+zsh
+zsh-syntax-highlighting
+zsh-autosuggestions
+fzf
+eza
+bat
+# fonts
+ttf-jetbrains-mono-nerd
+ttf-nerd-fonts-symbols
+noto-fonts
+noto-fonts-emoji
+ttf-dejavu

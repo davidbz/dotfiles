@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Microphone indicator for polybar (custom/script with tail = true).
+
+Prints the programs capturing a microphone, a dim crossed-out mic when all
+microphones are muted and idle, and an empty line (module hidden) otherwise.
+"""
+import os
+import re
+import select
+import signal
+import subprocess
+import sys
+import time
+
+import miclib
+
+LIVE = os.environ.get("LIVE_COLOR", "#ff6b6b")
+MUTED = os.environ.get("MUTED_COLOR", "#5f6b74")
+MIC, MIC_OFF = "\U000f036c", "\U000f036d"
+CHECK = 3  # seconds between checks for direct sound card use, which sends no events
+
+
+def render(users, muted):
+    if not users:
+        return f"%{{F{MUTED}}}{MIC_OFF}%{{F-}}" if muted else ""
+    # polybar would run formatting tags hidden in a program's name
+    names = list(dict.fromkeys(re.sub(r"[%{}\n]", "", u[0])[:20] for u in users))
+    text = ", ".join(names[:2]) + (f" +{len(names) - 2}" if len(names) > 2 else "")
+    icon = MIC_OFF if all(u[2] for u in users) else MIC
+    return f"%{{F{LIVE}}}{icon} {text}%{{F-}}"
+
+
+def watch(parent):
+    """Follow PipeWire until it goes away."""
+    last = None
+    sub = subprocess.Popen(["pactl", "subscribe"], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL)
+    try:
+        fd, stale = sub.stdout.fileno(), True
+        while os.getppid() == parent:  # stop if polybar died
+            if stale:
+                mics = miclib.microphones()
+                users, muted = miclib.streams(mics), miclib.all_muted(mics)
+            line = render(users + miclib.direct(), muted)
+            if line != last:
+                print(line, flush=True)
+                last = line
+            stale = False
+            if select.select([fd], [], [], CHECK)[0]:
+                time.sleep(0.1)  # let a burst of events finish
+                events = os.read(fd, 65536)
+                if not events:
+                    return
+                stale = b" on source" in events or b" on server" in events
+    finally:
+        sub.kill()
+        sub.wait()
+
+
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+parent = os.getppid()
+while os.getppid() == parent:
+    try:
+        watch(parent)
+    except BrokenPipeError:
+        os._exit(0)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        pass
+    print("%{F" + MUTED + "}" + MIC + " ?%{F-}", flush=True)  # can't tell right now
+    time.sleep(2)

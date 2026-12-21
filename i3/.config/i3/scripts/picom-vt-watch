@@ -1,0 +1,22 @@
+#!/bin/sh
+# picom's glx backend (amdgpu) can stop repainting after a VT switch, which
+# leaves a frozen picture while X and i3 keep running. Watch logind for this
+# X session becoming active again (back on Ctrl+Alt+F7) and restart picom.
+# Started by rice-start.
+
+SID=${XDG_SESSION_ID:-$(loginctl show-user "$USER" -p Display --value)}
+SPATH=$(busctl --system call org.freedesktop.login1 /org/freedesktop/login1 \
+  org.freedesktop.login1.Manager GetSession s "$SID" | sed 's/^o "\(.*\)"$/\1/')
+[ -n "$SPATH" ] || exit 1
+
+gdbus monitor --system --dest org.freedesktop.login1 --object-path "$SPATH" |
+  while read -r line; do
+    case $line in
+      *PropertiesChanged*"'Active': <true>"*)
+        sleep 1   # let the display come back before picom grabs it
+        pkill -x picom
+        while pgrep -x picom >/dev/null; do sleep 0.1; done
+        picom -b --config ~/.config/picom/picom.conf
+        ;;
+    esac
+  done

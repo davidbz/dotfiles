@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Power profile menu: icon tiles, opens on the current profile. Esc cancels.
+tiles() {  # icon label icon label ... -> two-line rofi entries separated by |
+  local sep=
+  while (($#)); do
+    printf "%s<span size='26pt'>%s</span>\n%s" "$sep" "$1" "$2"
+    sep='|'; shift 2
+  done
+}
+
+profiles=(power-saver balanced performance)
+current=$(powerprofilesctl get)
+row=0
+for n in "${!profiles[@]}"; do [[ ${profiles[n]} == "$current" ]] && row=$n; done
+i=$(tiles 󰌪 "Power saver" 󰗑 Balanced 󰓅 Performance |
+  rofi -dmenu -i -no-custom -markup-rows -sep '|' -eh 4 -format i \
+    -a "$row" -selected-row "$row" -theme ~/.config/rofi/power-profiles.rasi) || exit 0
+[[ $i =~ ^[0-2]$ ]] && powerprofilesctl set "${profiles[i]}"

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Running container count for polybar. Docker is socket-activated, so ask the
+# daemon only if it is already up; otherwise polling would start it.
+if systemctl is-active -q docker.service; then
+  n=$(docker ps -q 2>/dev/null) || { echo "?"; exit 0; }
+  printf '%s' "$n" | grep -c .
+else
+  echo 0
+fi
+exit 0

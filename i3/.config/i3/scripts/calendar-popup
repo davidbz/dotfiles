@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Small calendar popup for the polybar date module, colored by pywal.
+
+Scroll / Left / Right: month   Up / Down: year   Home or title click: today
+Esc, q or a click outside: close.   Running it again also closes it.
+"""
+import calendar
+import datetime as dt
+import subprocess
+
+from popuplib import Gtk, Popup, button, label, run
+
+CSS = """
+.head {{ font-size: 11px; font-weight: 700; color: {accent}; }}
+.week {{ font-size: 10px; color: alpha({muted}, 0.9); }}
+.day {{ font-size: 13px; min-width: 32px; min-height: 28px; border-radius: 9px; }}
+.weekend {{ color: {accent}; }}
+.other {{ color: alpha({muted}, 0.7); }}
+.now {{ background-color: {primary}; color: {bg}; font-weight: 800; }}
+"""
+
+
+def week_layout():
+    """(first day of the week, weekend days) from the locale, 0=Monday .. 6=Sunday."""
+    try:
+        first, work, base = subprocess.check_output(
+            ["locale", "first_weekday", "first_workday", "week-1stday"], text=True).split()
+        # base 19971130 is a Sunday, 19971201 a Monday
+        offset = 6 if base == "19971130" else 0
+        first, work = (int(first) - 1 + offset) % 7, (int(work) - 1 + offset) % 7
+        # the weekend is the two days before the work week starts
+        return first, {(work - 1) % 7, (work - 2) % 7}
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return 0, {5, 6}
+
+
+class CalendarPopup(Popup):
+    def __init__(self):
+        super().__init__("calendar-popup")
+        first, self.weekend = week_layout()
+        self.cal = calendar.Calendar(first)
+        self.today = dt.date.today()
+        self.year, self.month = self.today.year, self.today.month
+
+        nav = Gtk.Box()
+        self.title = button("", self.go_today)
+        self.title.set_name("title")
+        nav.pack_start(button("‹", lambda: self.shift(-1), "nav"), False, False, 0)
+        nav.pack_start(self.title, True, False, 0)
+        nav.pack_end(button("›", lambda: self.shift(1), "nav"), False, False, 0)
+        self.root.pack_start(nav, False, False, 0)
+
+        self.grid = Gtk.Grid(column_spacing=2, row_spacing=2, margin_top=6)
+        self.root.pack_start(self.grid, False, False, 0)
+        self.draw()
+
+    def on_tick(self, now):
+        if now.date() != self.today:
+            self.today = now.date()
+            self.draw()
+
+    def draw(self):
+        for w in self.grid.get_children():
+            w.destroy()
+        self.title.set_label(f"{calendar.month_name[self.month]} {self.year}")
+        for col, wd in enumerate(self.cal.iterweekdays(), 1):
+            self.grid.attach(label(calendar.day_abbr[wd][:2], None, "head"), col, 0, 1, 1)
+        # always six rows, so the popup keeps its size between months
+        first = dt.date(self.year, self.month, 1)
+        start = first.toordinal() - (first.weekday() - self.cal.firstweekday) % 7
+        for i in range(42):
+            if not 1 <= start + i <= dt.date.max.toordinal():
+                continue
+            day = dt.date.fromordinal(start + i)
+            row, col = divmod(i, 7)
+            if day.weekday() == 3:  # ISO weeks are named by their Thursday
+                self.grid.attach(label(f"{day.isocalendar()[1]:2}", None, "week"),
+                                 0, row + 1, 1, 1)
+            classes = ["day"]
+            if day == self.today:
+                classes.append("now")
+            elif day.month != self.month:
+                classes.append("other")
+            elif day.weekday() in self.weekend:
+                classes.append("weekend")
+            self.grid.attach(label(str(day.day), None, *classes), col + 1, row + 1, 1, 1)
+        self.grid.show_all()
+
+    def shift(self, months):
+        n = self.year * 12 + self.month - 1 + months
+        if 12 <= n < 120000:  # years 1..9999
+            self.year, self.month = n // 12, n % 12 + 1
+            self.draw()
+
+    def go_today(self):
+        self.year, self.month = self.today.year, self.today.month
+        self.draw()
+
+    def on_scroll_step(self, step):
+        self.shift(step)
+
+    def on_key_name(self, key, char):
+        steps = {"Left": -1, "Right": 1, "Up": -12, "Down": 12,
+                 "h": -1, "l": 1, "k": -12, "j": 12, "Page_Up": -1, "Page_Down": 1}
+        if key in ("Escape", "q"):
+            self.destroy()
+        elif key in ("Home", "t"):
+            self.go_today()
+        elif key in steps:
+            self.shift(steps[key])
+
+
+if __name__ == "__main__":
+    run("calendar-popup", CalendarPopup, CSS)

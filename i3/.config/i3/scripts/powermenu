@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Power menu: a row of icon tiles. Arrows + Enter, click, or type a name; Esc cancels.
+# Lock comes first, so an accidental Enter is harmless.
+tiles() {  # icon label icon label ... -> two-line rofi entries separated by |
+  local sep=
+  while (($#)); do
+    printf "%s<span size='26pt'>%s</span>\n%s" "$sep" "$1" "$2"
+    sep='|'; shift 2
+  done
+}
+
+commands=(
+  "$HOME/.config/i3/scripts/blur-lock"
+  "i3-msg exit"
+  "systemctl suspend"
+  "systemctl hibernate"
+  "systemctl reboot"
+  "systemctl poweroff"
+)
+i=$(tiles 󰌾 Lock 󰍃 Logout 󰒲 Suspend 󰜗 Hibernate 󰜉 Reboot 󰐥 Shutdown |
+  rofi -dmenu -i -no-custom -markup-rows -sep '|' -eh 4 -format i \
+    -theme ~/.config/rofi/powermenu.rasi) || exit 0
+[[ $i =~ ^[0-5]$ ]] && i3-msg -q "exec --no-startup-id ${commands[i]}"
