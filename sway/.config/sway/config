@@ -95,7 +95,7 @@ bindsym F1 exec $scripts/keyhint-2
 bindsym $mod+d exec rofi -modi drun -show drun -config ~/.config/rofi/rofidmenu.rasi
 bindsym $mod+t exec rofi -show window -config ~/.config/rofi/rofidmenu.rasi
 # clipboard history (i3 uses CopyQ)
-bindsym $mod+Shift+v exec cliphist list | rofi -dmenu -theme ~/.config/rofi/rofikeyhint.rasi | cliphist decode | wl-copy
+bindsym Ctrl+Mod1+h exec cliphist list | rofi -dmenu -theme ~/.config/rofi/rofikeyhint.rasi | cliphist decode | wl-copy
 bindsym $mod+Shift+c reload
 bindsym $mod+Shift+r reload
 
