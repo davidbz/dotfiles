@@ -31,6 +31,7 @@ pacman-contrib
 python-gobject
 python-cairo
 python-i3ipc
+python-xlib
 gtk3
 # terminal + shell
 kitty

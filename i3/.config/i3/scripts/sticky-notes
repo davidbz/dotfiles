@@ -1,0 +1,633 @@
+#!/usr/bin/env python3
+"""Sticky notes that stay on top of the windows. Colored by pywal.
+
+  sticky-notes start   show the saved notes (rice-start runs this)
+  sticky-notes new     add a note near the pointer, ready to type
+  sticky-notes show    tuck all notes behind the windows, or bring them back
+
+Drag the top strip to move, the bottom right corner to resize. Click a note to
+type in it; Esc or a click elsewhere ends that. Empty notes vanish by themselves,
+and fullscreen windows cover the notes. Ctrl+N: new note, Ctrl+Z / Ctrl+Shift+Z:
+undo / redo.
+
+Notes are saved in ~/.local/share/sticky-notes/notes.json.
+"""
+import json
+import os
+import signal
+import sys
+import threading
+import time
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkX11", "3.0")
+from gi.repository import Gdk, GdkX11, Gio, GLib, Gtk  # noqa: F401 (GdkX11: get_xid)
+import i3ipc
+from Xlib import X, display as xdisplay, error as xerror
+from Xlib.ext import xtest
+
+from popuplib import BAR_SPACE, EDGE, button
+
+STORE = os.path.join(GLib.get_user_data_dir(), "sticky-notes", "notes.json")
+WAL = os.path.join(GLib.get_user_cache_dir(), "wal", "colors.json")
+SIZE = (240, 200)
+MIN = (170, 110)
+HEADER = 26
+GAP = 10          # space between notes when they snap side by side
+SNAP = 12         # how close an edge must be to snap
+UNDO_SECONDS = 6
+INK = "#1b2226"
+# the first two papers come from the wallpaper, the rest are classic sticky notes
+CLASSIC = ["#f4d97b", "#f2a68d", "#c3aee8", "#92c5ea"]
+
+CSS = """
+.note {{ border-radius: 0; }}
+.note * {{ color: {ink}; }}
+.note .head {{ background-color: alpha({ink}, 0.07); }}
+.note textview, .note textview text {{ background: none; caret-color: {ink}; }}
+.note textview {{ font-family: "Noto Sans"; font-size: 15px; }}
+.note textview text selection {{ background-color: alpha({ink}, 0.22); color: {ink}; }}
+.note .tools {{ opacity: 0; transition: opacity 160ms; }}
+.note.hover .tools {{ opacity: 1; }}
+.note button {{ background: none; border: none; box-shadow: none; outline: none;
+                text-shadow: none; padding: 0; min-width: 0; min-height: 0; }}
+.note .close {{ font-size: 16px; min-width: 24px; min-height: 22px; border-radius: 7px; }}
+.note .close:hover {{ background-color: alpha({ink}, 0.16); }}
+.note .dot {{ min-width: 11px; min-height: 11px; margin: 0 2px; border-radius: 99px;
+              border: 1px solid alpha({ink}, 0.35); }}
+.note .dot:hover {{ border-color: {ink}; }}
+.note .undo {{ font-size: 13px; font-weight: 700; }}
+.note .undo:hover {{ background-color: alpha({ink}, 0.1); }}
+.note scrollbar {{ background: none; border: none; }}
+.note scrollbar slider {{ background-color: alpha({ink}, 0.3); min-width: 4px; border: none; }}
+"""
+
+
+def lighten(color, amount):
+    rgb = [int(color[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(v + (255 - v) * amount):02x}" for v in rgb)
+
+
+def papers():
+    try:
+        with open(WAL) as f:
+            c = json.load(f)["colors"]
+        return [lighten(c["color4"], 0.25), lighten(c["color6"], 0.3)] + CLASSIC
+    except (OSError, ValueError, KeyError):
+        return ["#94ddb9", "#c5deaf"] + CLASSIC
+
+
+def clamp(v, low, high):
+    return max(low, min(v, high))
+
+
+class Note(Gtk.Window):
+    def __init__(self, app, data):
+        # POPUP bypasses i3, so notes are never tiled and stay on every workspace
+        super().__init__(type=Gtk.WindowType.POPUP)
+        self.set_wmclass("sticky-note", "Sticky-note")
+        self.app = app
+        self.x, self.y = int(data["x"]), int(data["y"])
+        self.w, self.h = int(data["w"]), int(data["h"])
+        self.live_h = self.h          # grows with the text, self.h is the chosen height
+        self.color = int(data.get("color", 0)) % (len(CLASSIC) + 2)
+        self.drag = None
+        self.outside = None
+        self.deleting = 0
+        self.history, self.redo = [], []
+        self.last = (data.get("text", ""), 0)
+        self.last_edit = 0
+
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE,
+                               transition_duration=120, vhomogeneous=False)
+        self.stack.add_named(self._build_paper(self.last[0]), "paper")
+        undo = button("Deleted  ·  Undo", self.undelete, "undo")
+        self.stack.add_named(undo, "undo")
+        self.add(self.stack)
+
+        self.get_style_context().add_class("note")
+        self.set_color(self.color)
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
+                        | Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK
+                        | Gdk.EventMask.POINTER_MOTION_MASK)
+        # capture phase: lift the note before the click reaches the text or a button
+        self.press = Gtk.GestureMultiPress(widget=self, button=0,
+                                           propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        self.press.connect("pressed", self._on_pressed)
+        self.connect("button-press-event", self._on_press)
+        self.connect("motion-notify-event", self._drag_move)
+        self.connect("key-press-event", self._on_key)
+        self.connect("enter-notify-event", self._on_cross, True)
+        self.connect("leave-notify-event", self._on_cross, False)
+        self.connect("button-release-event", self._on_release)
+        self.connect("focus-out-event", self._on_focus_out)
+
+        self.stack.show_all()
+        self.apply()
+        self.realize()
+        self.show()
+        self.fit()
+
+    # --- layout -----------------------------------------------------------
+
+    def _build_paper(self, text):
+        self.head = Gtk.EventBox()
+        self.head.get_style_context().add_class("head")
+        self.head.set_size_request(-1, HEADER)
+        tools = Gtk.Box(margin_start=6, margin_end=2)
+        tools.get_style_context().add_class("tools")
+        for i in range(len(CLASSIC) + 2):
+            dot = button("", lambda i=i: self.set_color(i, save=True), "dot", f"paper{i}")
+            dot.remove(dot.get_child())  # the empty label would stretch it
+            dot.set_valign(Gtk.Align.CENTER)
+            tools.pack_start(dot, False, False, 0)
+        close = button("×", self.delete, "close")
+        close.set_valign(Gtk.Align.CENTER)
+        tools.pack_end(close, False, False, 0)
+        self.head.add(tools)
+        self._draggable(self.head, "move", "grab")
+
+        self.view = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, left_margin=12,
+                                 right_margin=12, top_margin=8, bottom_margin=12)
+        self.buf = self.view.get_buffer()
+        self.buf.set_text(text)
+        self.buf.connect("changed", self._on_text)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroll.add(self.view)
+
+        grip = Gtk.EventBox(halign=Gtk.Align.END, valign=Gtk.Align.END, visible_window=False)
+        grip.set_above_child(True)
+        lines = Gtk.DrawingArea()
+        lines.set_size_request(18, 18)
+        lines.get_style_context().add_class("tools")
+        lines.connect("draw", self._draw_grip)
+        grip.add(lines)
+        self._draggable(grip, "resize", "nwse-resize")
+
+        body = Gtk.Overlay()
+        body.add(scroll)
+        body.add_overlay(grip)
+        paper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        paper.pack_start(self.head, False, False, 0)
+        paper.pack_start(body, True, True, 0)
+        return paper
+
+    @staticmethod
+    def _draw_grip(_w, cr):
+        cr.set_source_rgba(0.1, 0.13, 0.15, 0.45)
+        cr.set_line_width(1.5)
+        for d in (5, 10):
+            cr.move_to(13, 13 - d)
+            cr.line_to(13 - d, 13)
+        cr.stroke()
+
+    def _draggable(self, widget, kind, cursor):
+        # motion and release are handled on the window: while the pointer is grabbed,
+        # they arrive there as soon as the pointer leaves the widget
+        widget.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
+                          | Gdk.EventMask.POINTER_MOTION_MASK)
+        widget.connect("realize", lambda w: w.get_window().set_cursor(
+            Gdk.Cursor.new_from_name(w.get_display(), cursor)) if w.get_has_window() else None)
+        widget.connect("button-press-event", self._drag_start, kind)
+
+    def area(self):
+        """The monitor the note is on, without the bar."""
+        mon = Gdk.Display.get_default().get_monitor_at_point(
+            self.x + self.w // 2, self.y + HEADER)
+        return usable(mon)
+
+    def apply(self):
+        """Put the window where x, y, w and live_h say, kept on screen."""
+        ax, ay, aw, ah = self.area()
+        self.w, self.live_h = min(self.w, aw), min(self.live_h, ah)
+        self.x = clamp(self.x, ax, ax + aw - self.w)
+        self.y = clamp(self.y, ay, ay + ah - self.live_h)
+        self.move(self.x, self.y)
+        self.resize(self.w, HEADER + 10 if self.deleting else self.live_h)
+
+    def fit(self):
+        """Grow with the text, and shrink back to the chosen height."""
+        if self.deleting:
+            return False
+        rect = self.view.get_iter_location(self.buf.get_end_iter())
+        need = HEADER + 8 + rect.y + rect.height + 26
+        height = max(self.h, min(need, self.area()[3] * 6 // 10))
+        if height != self.live_h:
+            self.live_h = height
+            self.apply()
+        return False
+
+    def set_color(self, i, save=False):
+        ctx = self.get_style_context()
+        ctx.remove_class(f"paper{self.color}")
+        self.color = i
+        ctx.add_class(f"paper{i}")
+        if save:
+            self.app.save_soon()
+
+    # --- moving and resizing ----------------------------------------------
+
+    def _drag_start(self, _w, ev, kind):
+        if ev.button != 1 or ev.type != Gdk.EventType.BUTTON_PRESS:
+            return False
+        self.drag = (kind, ev.x_root, ev.y_root, self.x, self.y, self.w, self.live_h)
+        return True
+
+    def _drag_move(self, _w, ev):
+        if not self.drag:
+            return False
+        kind, px, py, x, y, w, h = self.drag
+        dx, dy = int(ev.x_root - px), int(ev.y_root - py)
+        if kind == "move":
+            self.x, self.y = self._snap(x + dx, y + dy)
+        else:
+            ax, ay, aw, ah = self.area()
+            self.w = clamp(w + dx, MIN[0], ax + aw - self.x)
+            self.h = self.live_h = clamp(h + dy, MIN[1], ay + ah - self.y)
+        self.apply()
+        return True
+
+    def _drag_end(self, ev):
+        if not self.drag or ev.button != 1:
+            return False
+        self.drag = None
+        GLib.idle_add(self.fit)
+        self.app.save_soon()
+        return True
+
+    def _snap(self, x, y):
+        """Stick to the screen edges and to the edges of nearby notes."""
+        w, h = self.w, self.live_h
+        ax, ay, aw, ah = self.area()
+        xs, ys = [ax, ax + aw - w], [ay, ay + ah - h]
+        for n in self.app.notes:
+            if n is self or n.deleting:
+                continue
+            nw, nh = n.w, n.live_h
+            if y < n.y + nh + SNAP + GAP and n.y < y + h + SNAP + GAP:
+                xs += [n.x, n.x + nw - w, n.x + nw + GAP, n.x - w - GAP]
+            if x < n.x + nw + SNAP + GAP and n.x < x + w + SNAP + GAP:
+                ys += [n.y, n.y + nh - h, n.y + nh + GAP, n.y - h - GAP]
+        bx, by = min(xs, key=lambda v: abs(v - x)), min(ys, key=lambda v: abs(v - y))
+        return (bx if abs(bx - x) <= SNAP else x), (by if abs(by - y) <= SNAP else y)
+
+    # --- text -------------------------------------------------------------
+
+    def text(self):
+        return self.buf.get_text(*self.buf.get_bounds(), True)
+
+    def _on_text(self, _buf):
+        now = time.monotonic()
+        # typing in one go is one undo step
+        if now - self.last_edit > 0.6 or not self.history:
+            self.history.append(self.last)
+            del self.history[:-200]
+        self.last_edit = now
+        self.redo.clear()
+        self.last = (self.text(), self.buf.props.cursor_position)
+        GLib.idle_add(self.fit)
+        self.app.save_soon()
+
+    def _step(self, source, target):
+        if not source:
+            return
+        target.append((self.text(), self.buf.props.cursor_position))
+        self.last = source.pop()
+        self.buf.handler_block_by_func(self._on_text)
+        self.buf.set_text(self.last[0])
+        self.buf.place_cursor(self.buf.get_iter_at_offset(self.last[1]))
+        self.buf.handler_unblock_by_func(self._on_text)
+        self.last_edit = 0
+        GLib.idle_add(self.fit)
+        self.app.save_soon()
+
+    def _on_key(self, _w, ev):
+        if ev.keyval == Gdk.KEY_Escape:
+            self.app.drop()
+            return True
+        if not ev.state & Gdk.ModifierType.CONTROL_MASK:
+            return False
+        # read shortcuts through the first layout (us), so they work in Hebrew too
+        keymap = Gdk.Keymap.get_for_display(self.get_display())
+        ok, keyval, *_ = keymap.translate_keyboard_state(
+            ev.hardware_keycode, Gdk.ModifierType(0), 0)
+        shift = ev.state & Gdk.ModifierType.SHIFT_MASK
+        if ok and keyval == Gdk.KEY_z:
+            self._step(*((self.redo, self.history) if shift else (self.history, self.redo)))
+        elif ok and keyval == Gdk.KEY_n:
+            self.app.new_note()
+        else:
+            return False
+        return True
+
+    # --- deleting ---------------------------------------------------------
+
+    def delete(self):
+        if not self.text().strip():
+            self.app.remove(self)
+            return
+        self.deleting = GLib.timeout_add_seconds(UNDO_SECONDS, self._delete_now)
+        self.stack.set_visible_child_name("undo")
+        self.apply()
+
+    def _delete_now(self):
+        self.deleting = 0
+        self.app.remove(self)
+        return False
+
+    def undelete(self):
+        GLib.source_remove(self.deleting)
+        self.deleting = 0
+        self.stack.set_visible_child_name("paper")
+        self.apply()
+        self.view.grab_focus()
+
+    # --- pointer and focus ------------------------------------------------
+
+    def contains(self, x, y):
+        w, h = self.get_size()
+        return self.x <= x < self.x + w and self.y <= y < self.y + h
+
+    def _on_pressed(self, _g, _count, x, y):
+        w, h = self.get_size()
+        if 0 <= x < w and 0 <= y < h:
+            self.app.lift(self)
+
+    def _on_press(self, _w, ev):
+        """While notes are lifted, clicks outside them arrive here too."""
+        if ev.type == Gdk.EventType.BUTTON_PRESS and not self.contains(ev.x_root, ev.y_root):
+            self.outside = (ev.x_root, ev.y_root)
+        return False
+
+    def _on_release(self, _w, ev):
+        if not self.outside:
+            return self._drag_end(ev)
+        (x, y), self.outside = self.outside, None
+        self.app.drop()
+        if abs(ev.x_root - x) + abs(ev.y_root - y) < 8:
+            self.app.replay_click(ev.button)
+        return True
+
+    def _on_cross(self, _w, ev, inside):
+        if ev.detail != Gdk.NotifyType.INFERIOR:
+            ctx = self.get_style_context()
+            (ctx.add_class if inside else ctx.remove_class)("hover")
+        return False
+
+    def _on_focus_out(self, *_):
+        # i3 shortcuts take the focus for a moment, so look again shortly after
+        GLib.timeout_add(150, self.app.check_focus)
+        return False
+
+
+def usable(monitor):
+    g = monitor.get_geometry()
+    return g.x + EDGE, g.y + EDGE, g.width - 2 * EDGE, g.height - EDGE - BAR_SPACE
+
+
+class App(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="local.StickyNotes",
+                         flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        self.notes = []           # bottom to top
+        self.lifted = False       # a note is being edited: it has the pointer and focus
+        self.tucked = False       # the notes are behind the windows
+        self.fullscreen = False
+        self.prev_focus = None
+        self.save_id = self.theme_id = 0
+        self.grab_id = 0
+
+    # --- startup ----------------------------------------------------------
+
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        self.hold()
+        self.xd = xdisplay.Display()
+        self.css = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), self.css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+        self.load_theme()
+        self.monitor = Gio.File.new_for_path(WAL).monitor_file(Gio.FileMonitorFlags.NONE, None)
+        self.monitor.connect("changed", self._on_wal)
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, self._on_signal)
+        self.load()
+        threading.Thread(target=self.watch_i3, daemon=True).start()
+
+    def do_command_line(self, cmdline):
+        args = cmdline.get_arguments()[1:]
+        if args == ["new"]:
+            self.new_note()
+        elif args == ["show"]:
+            self.drop()
+            self.tucked = not self.tucked
+            self.restack()
+        return 0
+
+    def _on_signal(self):
+        self.save()
+        self.quit()
+        return False
+
+    def load_theme(self):
+        self.theme_id = 0
+        css = CSS.format(ink=INK) + "".join(
+            f".paper{i}, .note .paper{i} {{ background-color: {c}; }}\n"
+            for i, c in enumerate(papers()))
+        self.css.load_from_data(css.encode())
+        return False
+
+    def _on_wal(self, *_):
+        if self.theme_id:
+            GLib.source_remove(self.theme_id)
+        self.theme_id = GLib.timeout_add(300, self.load_theme)
+
+    # --- storage ----------------------------------------------------------
+
+    def load(self):
+        try:
+            with open(STORE) as f:
+                saved = json.load(f)
+            self.notes = [Note(self, d) for d in saved]
+        except FileNotFoundError:
+            return
+        except (ValueError, KeyError, TypeError) as e:
+            # keep the unreadable file instead of overwriting it
+            os.replace(STORE, f"{STORE}.broken-{int(time.time())}")
+            print(f"sticky-notes: could not read {STORE}: {e}", file=sys.stderr)
+        self.restack()
+
+    def save_soon(self):
+        if self.save_id:
+            GLib.source_remove(self.save_id)
+        self.save_id = GLib.timeout_add(400, self.save)
+
+    def save(self):
+        if self.save_id:
+            GLib.source_remove(self.save_id)
+            self.save_id = 0
+        data = [{"text": n.text(), "x": n.x, "y": n.y, "w": n.w, "h": n.h, "color": n.color}
+                for n in self.notes if n.text().strip()]
+        os.makedirs(os.path.dirname(STORE), mode=0o700, exist_ok=True)
+        tmp = STORE + ".tmp"
+        with open(tmp, "w", opener=lambda p, fl: os.open(p, fl, 0o600)) as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, STORE)
+        return False
+
+    # --- notes ------------------------------------------------------------
+
+    def new_note(self):
+        _, px, py = Gdk.Display.get_default().get_default_seat().get_pointer().get_position()
+        x, y = self.free_spot(px, py)
+        color = self.notes[-1].color if self.notes else 0
+        note = Note(self, {"x": x, "y": y, "w": SIZE[0], "h": SIZE[1], "color": color})
+        self.notes.append(note)
+        self.tucked = False
+        self.restack()
+        self.lift(note)
+
+    def free_spot(self, px, py):
+        """The place closest to the pointer that doesn't cover another note."""
+        w, h = SIZE
+        ax, ay, aw, ah = usable(Gdk.Display.get_default().get_monitor_at_point(px, py))
+        taken = [(n.x - w - GAP, n.y - h - GAP, n.x + n.w + GAP, n.y + n.live_h + GAP)
+                 for n in self.notes if not n.deleting]
+        home = clamp(px - w // 2, ax, ax + aw - w), clamp(py - h // 2, ay, ay + ah - h)
+        xs = {home[0], *range(ax, ax + aw - w, 30), *(v for t in taken for v in (t[0], t[2]))}
+        ys = {home[1], *range(ay, ay + ah - h, 30), *(v for t in taken for v in (t[1], t[3]))}
+        spots = sorted((abs(x - home[0]) + abs(y - home[1]), x, y) for x in xs for y in ys
+                       if ax <= x <= ax + aw - w and ay <= y <= ay + ah - h)
+        for _, x, y in spots:
+            if not any(l < x < r and t < y < b for l, t, r, b in taken):
+                return x, y
+        return home
+
+    def remove(self, note):
+        if note.deleting:
+            GLib.source_remove(note.deleting)
+        self.notes.remove(note)
+        note.destroy()
+        self.save_soon()
+        if self.lifted:
+            # the grab went away with its window: hand it to another note
+            rest = [n for n in self.notes if not n.deleting]
+            self.lift(rest[-1]) if rest else self.drop()
+
+    # --- above and below the windows --------------------------------------
+
+    def lift(self, note):
+        """Raise a note above everything and type in it."""
+        if not self.lifted:
+            self.prev_focus = self.xd.get_input_focus().focus
+        self.lifted = True
+        self.notes.remove(note)
+        self.notes.append(note)
+        note.get_window().raise_()
+        note.view.grab_focus()
+        Gdk.Display.get_default().sync()
+        self.focus(note.get_window().get_xid())
+        self.grab(note)
+
+    def grab(self, note, tries=100):
+        """Hold the pointer, so focus-follows-mouse can't take the focus while
+        typing. The bar has it until its button is released, so retry briefly."""
+        if self.grab_id:
+            GLib.source_remove(self.grab_id)
+            self.grab_id = 0
+        if not self.lifted or note not in self.notes:
+            return False
+        status = Gdk.Display.get_default().get_default_seat().grab(
+            note.get_window(), Gdk.SeatCapabilities.ALL_POINTING, True, None, None, None)
+        if status != Gdk.GrabStatus.SUCCESS and tries:
+            self.grab_id = GLib.timeout_add(30, self._regrab, note, tries - 1)
+        return False
+
+    def _regrab(self, note, tries):
+        self.grab_id = 0
+        return self.grab(note, tries)
+
+    def drop(self, restore=True):
+        """Stop typing in a note, and give the focus back."""
+        if not self.lifted:
+            return
+        self.lifted = False
+        Gdk.Display.get_default().get_default_seat().ungrab()
+        for n in [n for n in self.notes if not n.text().strip()]:
+            self.notes.remove(n)
+            n.destroy()
+        self.restack()
+        Gdk.Display.get_default().sync()
+        if restore:
+            self.focus(self.prev_focus)
+        self.save_soon()
+
+    def restack(self):
+        """All notes above the windows, or below them if tucked or fullscreen."""
+        if self.lifted:
+            return
+        if self.tucked or self.fullscreen:
+            for n in reversed(self.notes):
+                n.get_window().lower()
+        else:
+            for n in self.notes:
+                n.get_window().raise_()
+
+    def watch_i3(self):
+        """Runs in a thread: new windows open above the notes, so restack then."""
+        def update(conn, ev=None):
+            if ev and ev.change in ("title", "mark"):
+                return
+            ws = conn.get_tree().find_focused().workspace()
+            full = bool(ws) and any(c.fullscreen_mode for c in ws.descendants())
+            GLib.idle_add(self.on_i3, full)
+
+        while True:
+            try:
+                conn = i3ipc.Connection()
+                conn.on("window", update)
+                conn.on("workspace::focus", update)
+                update(conn)
+                conn.main()
+            except Exception as e:  # i3 is restarting
+                print(f"sticky-notes: i3: {e}", file=sys.stderr)
+            time.sleep(1)
+
+    def on_i3(self, fullscreen):
+        self.fullscreen = fullscreen
+        self.restack()
+        return False
+
+    def focus(self, window):
+        """X input focus, set directly because i3 doesn't manage the notes."""
+        catch = xerror.CatchError(xerror.BadMatch, xerror.BadWindow)
+        self.xd.set_input_focus(window or X.PointerRoot, X.RevertToPointerRoot,
+                                X.CurrentTime, onerror=catch)
+        self.xd.sync()
+        if catch.get_error():  # that window is gone
+            self.xd.set_input_focus(X.PointerRoot, X.RevertToPointerRoot, X.CurrentTime)
+            self.xd.sync()
+
+    def check_focus(self):
+        """Another window took the focus (new window, workspace switch)."""
+        if self.lifted:
+            win = self.xd.get_input_focus().focus
+            if getattr(win, "id", win) not in [n.get_window().get_xid() for n in self.notes]:
+                self.drop(restore=False)
+        return False
+
+    def replay_click(self, num):
+        """Pass on the click that ended the typing, so it isn't lost."""
+        xtest.fake_input(self.xd, X.ButtonPress, num)
+        xtest.fake_input(self.xd, X.ButtonRelease, num)
+        self.xd.sync()
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] not in (["start"], ["new"], ["show"]):
+        sys.exit(__doc__)
+    sys.exit(App().run(sys.argv))

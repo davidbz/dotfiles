@@ -22,6 +22,9 @@ command -v picom >/dev/null && picom -b --config ~/.config/picom/picom.conf
 pkill -f 'i3/scripts/picom-vt-watch'; pkill -f 'gdbus monitor --system --dest org.freedesktop.login1'
 ~/.config/i3/scripts/picom-vt-watch >/dev/null 2>&1 &
 
+# Sticky notes (does nothing if they are already running)
+~/.config/i3/scripts/sticky-notes start >/dev/null 2>&1 &
+
 if command -v polybar >/dev/null; then
   i3-msg -q bar mode invisible fallback_bar
   pkill -x polybar
