@@ -114,8 +114,8 @@ exec --no-startup-id xss-lock --transfer-sleep-lock -- $scripts/blur-lock
 # English + Hebrew: Alt+Shift switches, right Alt switches while held
 exec --no-startup-id /usr/bin/setxkbmap -option grp:switch,grp:alt_shift_toggle,grp_led:scroll us,il
 exec --no-startup-id autorandr --load arandrconfig
-# clipboard history
-exec --no-startup-id copyq --start-server
+# clipboard history; the delay lets the bar start first, or its tray icon is missing
+exec --no-startup-id sleep 5 && copyq --start-server
 # wallpaper, colors, picom, polybar, sticky notes; also runs on restart
 # change the wallpaper and theme with: set-wallpaper <image>
 exec_always --no-startup-id $scripts/rice-start
