@@ -37,13 +37,30 @@ if pgrep -u "$UID" -x picom >/dev/null; then
   pkill -9 -u "$UID" -x picom # still there after 1s: it was hung
 fi
 
-# Both lockers stay in the foreground until the screen is unlocked.
-if command -v betterlockscreen >/dev/null; then
-  betterlockscreen -l dimblur
+# Both lockers run until the screen is unlocked.
+lock_screen() {
+  if command -v betterlockscreen >/dev/null; then
+    betterlockscreen -l dimblur
+  else
+    PICTURE=$(mktemp --suffix=.png)
+    scrot -o -z "$PICTURE"
+    magick "$PICTURE" -blur 5x4 "$PICTURE"
+    i3lock -n -i "$PICTURE"
+    rm -f "$PICTURE"
+  fi
+}
+
+# Before suspend, xss-lock passes a file descriptor that delays the suspend while it
+# is open. Close it once the screen is really locked.
+if [ -e "/dev/fd/${XSS_SLEEP_LOCK_FD:-none}" ]; then
+  lock_screen {XSS_SLEEP_LOCK_FD}<&- &
+  for _ in {1..40}; do
+    pgrep -u "$UID" -x i3lock >/dev/null && break
+    sleep 0.1
+  done
+  sleep 0.3
+  exec {XSS_SLEEP_LOCK_FD}<&-
+  wait
 else
-  PICTURE=$(mktemp --suffix=.png)
-  scrot -o -z "$PICTURE"
-  magick "$PICTURE" -blur 5x4 "$PICTURE"
-  i3lock -n -i "$PICTURE"
-  rm -f "$PICTURE"
+  lock_screen
 fi

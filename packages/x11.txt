@@ -5,7 +5,8 @@ picom
 polybar
 autorandr
 dex
-parcellite
+copyq
+xss-lock
 xorg-setxkbmap
 xorg-xset
 xorg-xrandr
