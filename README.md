@@ -1,14 +1,34 @@
 # dotfiles
 
-Arch + i3, themed from the wallpaper with pywal: picom, polybar, rofi, dunst, kitty, zsh.
+Arch desktop themed from the wallpaper with pywal, in two versions with the same keys and look:
+
+- **X11** (default): i3, polybar, picom
+- **Wayland**: sway, waybar
+
+Both share rofi, dunst, kitty, zsh, the bar popups and the sticky notes.
 
 ## Install
 
+On a clean Arch install (for example from `archinstall` with the *minimal* profile),
+log in as a normal user with sudo rights:
+
 ```bash
-git clone git@github.com:davidbz/dotfiles.git ~/dotfiles
-~/dotfiles/install.sh               # packages + oh-my-zsh + symlinks
-~/dotfiles/install.sh --links-only  # just the symlinks
+sudo pacman -S --needed git
+git clone https://github.com/davidbz/dotfiles.git ~/dotfiles   # must be ~/dotfiles
+~/dotfiles/install.sh             # X11 desktop, then reboot
+~/dotfiles/install.sh --wayland   # Wayland desktop instead
+~/dotfiles/install.sh --both      # both, choose on the login screen
+# add --links-only to only (re)create the symlinks
 ```
+
+It installs the packages, sets up the login screen (LightDM), services, zsh and the
+symlinks. Not included, because they depend on the machine:
+
+- CPU microcode and extra GPU drivers (`amd-ucode`, `vulkan-radeon`, ...)
+- the wallpaper: until you run `set-wallpaper <image>`, a generated one is used
+- the login screen picture: `/usr/share/backgrounds/login-wallpaper.jpg`
+- the monitor layout: save yours with `autorandr --save arandrconfig` (X11), or put
+  `output` lines in `~/.config/sway/local.conf` (Wayland)
 
 Each top-level folder is a [GNU Stow](https://www.gnu.org/software/stow/) package that
 mirrors `$HOME`. For example, `i3/.config/i3` becomes `~/.config/i3`. Edit files
@@ -16,17 +36,22 @@ in place: `~/.config/...` *is* the repo. If a real file is in the way, `install.
 
 | Package   | Links to                     |
 |-----------|------------------------------|
-| `i3`      | `~/.config/i3` (config + status/popup scripts) |
+| `i3`      | `~/.config/i3` (config; the scripts are used by sway too) |
+| `sway`    | `~/.config/sway` (Wayland) |
+| `waybar`  | `~/.config/waybar` (Wayland) |
 | `picom`   | `~/.config/picom`            |
 | `polybar` | `~/.config/polybar`          |
 | `rofi`    | `~/.config/rofi`             |
 | `dunst`   | `~/.config/dunst`            |
 | `kitty`   | `~/.config/kitty`            |
 | `wal`     | `~/.config/wal` (pywal templates) |
+| `gtk`     | `~/.config/gtk-3.0/settings.ini`, `~/.Xresources` (theme, icons, cursor) |
+| `autostart` | `~/.config/autostart` (stops duplicate autostarts) |
 | `zsh`     | `~/.zshrc`                   |
 | `bin`     | `~/.local/bin/set-wallpaper` |
 
-Package lists: `packages/pacman.txt`, `packages/aur.txt`.
+`system/` holds the LightDM config; `install.sh` copies it to `/etc`.
+Package lists: `packages/{common,x11,wayland}.txt`, and `*-aur.txt` for the AUR.
 
 ## Theming
 
@@ -35,3 +60,8 @@ Package lists: `packages/pacman.txt`, `packages/aur.txt`.
 the wallpaper, picom, polybar and `picom-vt-watch`. That watcher restarts
 picom when you switch back from another VT (Ctrl+Alt+F7), because its glx
 backend can freeze on amdgpu after a VT switch.
+
+On Wayland, `~/.config/sway/scripts/sway-start` does the same for sway and waybar.
+Plain sway has no blur or rounded corners. For those, replace it with
+[SwayFX](https://github.com/WillPower3309/swayfx): `yay -S swayfx`. It uses the same
+config, and `sway-start` turns the effects on.

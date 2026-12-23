@@ -9,9 +9,10 @@ tiles() {  # icon label icon label ... -> two-line rofi entries separated by |
   done
 }
 
+if [[ -n ${SWAYSOCK:-} ]]; then msg=swaymsg; else msg=i3-msg; fi
 commands=(
   "$HOME/.config/i3/scripts/blur-lock"
-  "i3-msg exit"
+  "$msg exit"
   "systemctl suspend"
   "systemctl hibernate"
   "systemctl reboot"
@@ -20,4 +21,4 @@ commands=(
 i=$(tiles 󰌾 Lock 󰍃 Logout 󰒲 Suspend 󰜗 Hibernate 󰜉 Reboot 󰐥 Shutdown |
   rofi -dmenu -i -no-custom -markup-rows -sep '|' -eh 4 -format i \
     -theme ~/.config/rofi/powermenu.rasi) || exit 0
-[[ $i =~ ^[0-5]$ ]] && i3-msg -q "exec --no-startup-id ${commands[i]}"
+[[ $i =~ ^[0-5]$ ]] && $msg -q "exec --no-startup-id ${commands[i]}"

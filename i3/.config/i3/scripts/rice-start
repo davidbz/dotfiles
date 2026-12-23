@@ -1,8 +1,7 @@
 #!/bin/sh
 # Session look, run by i3 at login and on restart ($mod+Shift+r; not on reload):
 # wallpaper -> pywal colors -> picom -> polybar (falls back to i3bar if polybar is missing)
-WALL=$(cat ~/.cache/wal/wal 2>/dev/null)
-[ -f "$WALL" ] || WALL="$HOME/howls-castle.jpg"
+WALL=$(~/.config/i3/scripts/wallpaper)
 feh --no-fehbg --bg-fill "$WALL"
 
 # First run with pywal: generate colors, then reload i3 so it picks up the
@@ -29,6 +28,10 @@ if command -v polybar >/dev/null; then
   i3-msg -q bar mode invisible fallback_bar
   pkill -x polybar
   while pgrep -x polybar >/dev/null; do sleep 0.1; done
+  # the first wired network card that is real hardware (not a bridge)
+  for d in /sys/class/net/en* /sys/class/net/eth*; do
+    [ -e "$d/device" ] && { export ETH="${d##*/}"; break; }
+  done
   polybar main >~/.cache/polybar.log 2>&1 &
 else
   i3-msg -q bar mode dock fallback_bar

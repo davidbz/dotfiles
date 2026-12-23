@@ -1,0 +1,4 @@
+# Used by both desktops (AUR)
+python-pywal16
+# icons and cursor (the Arc-Darker GTK theme is built from packages/arc-gtk-theme)
+qogir-icon-theme

@@ -5,13 +5,25 @@
 # picom is stopped while locked: with glx + vsync it can hang when DPMS turns the
 # monitor off, leaving a frozen image of the lock screen even after unlocking.
 
+# Wayland: swaylock with the wallpaper, in the pywal colors
+if [ -n "$SWAYSOCK" ]; then
+  . ~/.cache/wal/colors.sh
+  c() { echo "${1#\#}$2"; }
+  exec swaylock -f -s fill -i "$(~/.config/i3/scripts/wallpaper)" --indicator-radius 90 \
+    --font "JetBrainsMono Nerd Font" --ring-color "$(c "$color8")" --key-hl-color "$(c "$color4")" \
+    --inside-color "$(c "$background" cc)" --text-color "$(c "$foreground")" \
+    --inside-ver-color "$(c "$background" cc)" --ring-ver-color "$(c "$color4")" \
+    --text-ver-color "$(c "$foreground")" --inside-wrong-color "$(c "$background" cc)" \
+    --ring-wrong-color e82424 --text-wrong-color e82424 --line-uses-inside --separator-color 00000000
+fi
+
 # Only one instance, so a second lock request can't restart picom while locked.
 exec 9>"${XDG_RUNTIME_DIR:-/tmp}/blur-lock.lock"
 flock -n 9 || exit 0
 
 # first use: build the blurred wallpaper cache
 if command -v betterlockscreen >/dev/null && [ ! -d ~/.cache/betterlockscreen/current ]; then
-  betterlockscreen -u "$(cat ~/.cache/wal/wal 2>/dev/null || echo ~/howls-castle.jpg)" --fx dimblur 9>&-
+  betterlockscreen -u "$(~/.config/i3/scripts/wallpaper)" --fx dimblur 9>&-
 fi
 
 if pgrep -u "$UID" -x picom >/dev/null; then

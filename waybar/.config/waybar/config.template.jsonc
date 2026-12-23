@@ -1,0 +1,153 @@
+// Waybar: the same bar as polybar/config.ini. sway-start fills in @ICON@ (the pywal
+// accent color) and writes the result to ~/.cache/waybar.jsonc
+{
+  "position": "bottom",
+  "layer": "top",
+  "height": 30,
+  "margin-bottom": 6,
+  "margin-left": 8,
+  "margin-right": 8,
+  "spacing": 0,
+  "modules-left": [
+    "group/spaces",
+    "sway/window"
+  ],
+  "modules-right": [
+    "group/system",
+    "group/devices",
+    "group/clock",
+    "tray"
+  ],
+  "group/spaces": {
+    "orientation": "horizontal",
+    "modules": [
+      "sway/workspaces",
+      "sway/mode"
+    ]
+  },
+  "group/system": {
+    "orientation": "horizontal",
+    "modules": [
+      "custom/calcifer",
+      "cpu",
+      "memory",
+      "disk",
+      "custom/docker",
+      "custom/updates"
+    ]
+  },
+  "group/devices": {
+    "orientation": "horizontal",
+    "modules": [
+      "network",
+      "custom/cam",
+      "custom/mic",
+      "pulseaudio"
+    ]
+  },
+  "group/clock": {
+    "orientation": "horizontal",
+    "modules": [
+      "custom/notes",
+      "custom/lang",
+      "clock#date",
+      "clock#time"
+    ]
+  },
+  "sway/workspaces": {
+    "disable-scroll": true
+  },
+  "sway/window": {
+    "max-length": 60,
+    "tooltip": false
+  },
+  "custom/calcifer": {
+    "exec": "SIZE=28 ~/.config/sway/scripts/waybar-tags ~/.config/i3/scripts/calcifer-status",
+    "on-click": "~/.config/i3/scripts/calcifer-popup",
+    "tooltip": false
+  },
+  "cpu": {
+    "interval": 2,
+    "format": "<span font_family=\"JetBrainsMono Nerd Font, Symbols Nerd Font\" color=\"@ICON@\"></span> {usage:2}%",
+    "tooltip": false
+  },
+  "memory": {
+    "interval": 3,
+    "format": "<span font_family=\"JetBrainsMono Nerd Font, Symbols Nerd Font\" color=\"@ICON@\"></span> {percentage:2}%",
+    "on-click": "~/.config/i3/scripts/memory-popup",
+    "tooltip": false
+  },
+  "disk": {
+    "interval": 30,
+    "path": "/",
+    "unit": "GiB",
+    "format": "<span font_family=\"JetBrainsMono Nerd Font, Symbols Nerd Font\" color=\"@ICON@\">󰋊</span> {percentage_used}% · {specific_free:0.0f} GB free",
+    "tooltip": false
+  },
+  "custom/docker": {
+    "exec": "~/.config/i3/scripts/docker-count",
+    "interval": 5,
+    "format": "<span font_family=\"JetBrainsMono Nerd Font, Symbols Nerd Font\" color=\"@ICON@\">󰡨</span> {}",
+    "on-click": "~/.config/i3/scripts/docker-popup",
+    "tooltip": false
+  },
+  "custom/updates": {
+    "exec": "~/.config/sway/scripts/waybar-tags ~/.config/i3/scripts/updates-status",
+    "format": "<span font_family=\"JetBrainsMono Nerd Font, Symbols Nerd Font\" color=\"@ICON@\">󰏗</span> {}",
+    "hide-empty-text": true,
+    "on-click": "~/.config/i3/scripts/updates-popup",
+    "tooltip": false
+  },
+  "network": {
+    "interval": 3,
+    "format": "<span font_family=\"JetBrainsMono Nerd Font, Symbols Nerd Font\" color=\"@ICON@\">󰈀</span> {bandwidthDownBytes}",
+    "format-disconnected": "󰈂 off",
+    "tooltip": false
+  },
+  "custom/cam": {
+    "exec": "~/.config/sway/scripts/waybar-tags ~/.config/i3/scripts/cam-status",
+    "hide-empty-text": true,
+    "on-click": "~/.config/i3/scripts/mic-popup",
+    "tooltip": false
+  },
+  "custom/mic": {
+    "exec": "~/.config/sway/scripts/waybar-tags ~/.config/i3/scripts/mic-status",
+    "hide-empty-text": true,
+    "on-click": "~/.config/i3/scripts/mic-popup",
+    "tooltip": false
+  },
+  "pulseaudio": {
+    "format": "<span font_family=\"JetBrainsMono Nerd Font, Symbols Nerd Font\" color=\"@ICON@\">󰕾</span> {volume}%",
+    "format-muted": "󰖁 muted",
+    "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+    "on-click-right": "pavucontrol",
+    "tooltip": false
+  },
+  "custom/notes": {
+    "format": "<span font_family=\"JetBrainsMono Nerd Font, Symbols Nerd Font\" color=\"@ICON@\">󰎜</span>",
+    "on-click": "~/.config/i3/scripts/sticky-notes new",
+    "on-click-right": "~/.config/i3/scripts/sticky-notes show",
+    "tooltip": false
+  },
+  "custom/lang": {
+    "exec": "~/.config/sway/scripts/waybar-tags ~/.config/i3/scripts/lang-status",
+    "format": "<span font_family=\"JetBrainsMono Nerd Font, Symbols Nerd Font\" color=\"@ICON@\">󰌌</span> {}",
+    "on-click": "~/.config/i3/scripts/lang-status --next",
+    "tooltip": false
+  },
+  "clock#date": {
+    "format": "<span font_family=\"JetBrainsMono Nerd Font, Symbols Nerd Font\" color=\"@ICON@\"></span> {:%a %d %b}",
+    "on-click": "~/.config/i3/scripts/calendar-popup",
+    "tooltip": false
+  },
+  "clock#time": {
+    "interval": 1,
+    "format": "<span font_family=\"JetBrainsMono Nerd Font, Symbols Nerd Font\" color=\"@ICON@\"></span> {:%H:%M}",
+    "on-click": "~/.config/i3/scripts/world-clock",
+    "tooltip": false
+  },
+  "tray": {
+    "spacing": 6,
+    "icon-size": 16
+  }
+}

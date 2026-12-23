@@ -1,0 +1,13 @@
+#!/bin/sh
+# Print the current wallpaper. On a new machine without one yet, draw one, because
+# all colors come from it.
+WALL=$(cat ~/.cache/wal/wal 2>/dev/null)
+[ -f "$WALL" ] || WALL="$HOME/howls-castle.jpg"
+if [ ! -f "$WALL" ]; then
+  WALL="$HOME/.cache/default-wallpaper.png"
+  mkdir -p ~/.cache
+  [ -f "$WALL" ] || magick -size 640x360 xc: -sparse-color Shepards \
+    '0,0 #16161d 640,0 #2d4f67 0,360 #957fb8 640,360 #e6c384 320,120 #7e9cd8 420,300 #e46876 160,220 #7aa89f' \
+    -resize 2560x1440 "$WALL"
+fi
+echo "$WALL"

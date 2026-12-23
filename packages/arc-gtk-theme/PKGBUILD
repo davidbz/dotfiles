@@ -1,0 +1,21 @@
+# Arc theme, GTK parts only. The AUR package fails to build with current meson because
+# of its GNOME Shell part, which isn't needed here. Built by install.sh.
+pkgname=arc-gtk-theme
+pkgver=20221218
+pkgrel=10
+pkgdesc="A flat theme with transparent elements (GTK 2, 3 and 4 only)"
+arch=('any')
+url="https://github.com/jnsh/arc-theme"
+license=('GPL-3.0-or-later')
+makedepends=('meson' 'sassc' 'glib2-devel' 'gdk-pixbuf2')
+source=("$url/releases/download/$pkgver/arc-theme-$pkgver.tar.xz")
+sha512sums=('5a84b717de022c673c6af260381542365550f629f43ae99c7ab8b22b4c09024403a1bc06279b40d3560e86d9810683c2e8337799a4cc67ef7aeb93223b5f56a1')
+
+build() {
+  meson setup --prefix=/usr -Dthemes=gtk2,gtk3,gtk4 "arc-theme-$pkgver" build
+  meson compile -C build
+}
+
+package() {
+  DESTDIR="$pkgdir" meson install -C build
+}

@@ -1,0 +1,15 @@
+# sway desktop on Wayland: install.sh --wayland (official repo packages)
+sway
+swaybg
+swayidle
+swaylock
+waybar
+gtk-layer-shell
+xorg-xwayland
+xdg-desktop-portal-wlr
+xdg-desktop-portal-gtk
+gsettings-desktop-schemas
+wl-clipboard
+cliphist
+grim
+slurp

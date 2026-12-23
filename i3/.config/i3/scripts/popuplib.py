@@ -1,4 +1,4 @@
-"""Shared base for the polybar popups (calendar-popup, world-clock, docker-popup,
+"""Shared base for the bar popups (calendar-popup, world-clock, docker-popup,
 mic-popup, updates-popup, calcifer-popup, memory-popup):
 pywal colors, common styling, placement above the bar, and closing behavior."""
 import datetime as dt
@@ -6,12 +6,20 @@ import fcntl
 import json
 import os
 import signal
+import subprocess
 import sys
 
 import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
+
+# Wayland (sway) has no way to place a window or to catch clicks outside it, so there
+# the popups and notes are drawn on transparent layers that cover the screen
+WAYLAND = "Wayland" in type(Gdk.Display.get_default()).__name__
+if WAYLAND:
+    gi.require_version("GtkLayerShell", "0.1")
+    from gi.repository import GtkLayerShell
 
 BAR_SPACE = 44   # polybar height + offset + a small gap
 EDGE = 8         # same side margin as polybar
@@ -30,6 +38,8 @@ button {{ background: none; border: none; box-shadow: none; text-shadow: none;
           outline: none; padding: 4px 10px; min-height: 0; min-width: 0;
           border-radius: 8px; transition: background-color 120ms; }}
 button:hover {{ background-color: alpha({primary}, 0.18); }}
+window.layer {{ background-color: transparent; }}
+.layer #root {{ background-color: {bg}; border-radius: 12px; }}
 #title label {{ font-size: 14px; font-weight: 700; }}
 .nav label {{ font-size: 16px; color: {accent}; }}
 """
@@ -64,6 +74,26 @@ def palette():
         return FALLBACK
 
 
+def layer_window(win, name, fill=True):
+    """Make win a Wayland layer above everything, covering the screen if fill."""
+    GtkLayerShell.init_for_window(win)
+    GtkLayerShell.set_namespace(win, name)
+    GtkLayerShell.set_layer(win, GtkLayerShell.Layer.OVERLAY)
+    if fill:
+        for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM,
+                     GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
+            GtkLayerShell.set_anchor(win, edge, True)
+        GtkLayerShell.set_exclusive_zone(win, -1)  # also over the bar
+    win.set_visual(win.get_screen().get_rgba_visual())
+    win.get_style_context().add_class("layer")
+
+
+def ask_pointer():
+    """sway reports the pointer only when it moves: move it by nothing. For timeouts."""
+    subprocess.Popen(["swaymsg", "-q", "seat - cursor move 0 0"])
+    return False
+
+
 def label(text="", name=None, *classes):
     w = Gtk.Label(label=text)
     if name:
@@ -87,7 +117,7 @@ class Popup(Gtk.Window):
 
     def __init__(self, name):
         # POPUP bypasses i3, so focus-follows-mouse can't dismiss it
-        super().__init__(type=Gtk.WindowType.POPUP)
+        super().__init__(type=Gtk.WindowType.TOPLEVEL if WAYLAND else Gtk.WindowType.POPUP)
         self.set_wmclass(name, name.capitalize())
         self.scroll = 0.0
         self.grab_tries = 0
@@ -109,6 +139,16 @@ class Popup(Gtk.Window):
         self.connect("button-press-event", self._on_click)
         self.connect("destroy", Gtk.main_quit)
 
+        if WAYLAND:
+            layer_window(self, name)
+            GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+            self.root.set_halign(Gtk.Align.START)
+            self.root.set_valign(Gtk.Align.END)
+            self.root.set_margin_bottom(BAR_SPACE)
+            self.root.set_opacity(0)  # until the pointer position is known
+            self.anchor = None
+            self.connect("enter-notify-event", self._on_enter)
+            return
         display = Gdk.Display.get_default()
         _, self.anchor, y = display.get_default_seat().get_pointer().get_position()
         self.area = display.get_monitor_at_point(self.anchor, y).get_geometry()
@@ -128,10 +168,28 @@ class Popup(Gtk.Window):
         self.place()
         self.show()
         GLib.timeout_add_seconds(1, self._tick)
-        self._grab()
+        if WAYLAND:
+            GLib.timeout_add(40, ask_pointer)
+            GLib.timeout_add(250, self._on_enter)
+        else:
+            self._grab()
+
+    def _on_enter(self, _w=None, ev=None):
+        """Wayland tells the pointer position only once it is over the window."""
+        if self.anchor is None:
+            self.anchor = int(ev.x_root) if ev else self.get_allocated_width() * 3 // 4
+            self.place()
+            self.root.set_opacity(1)
+        return False
 
     def place(self):
         """Above the bar, centered on where it was opened, kept on screen."""
+        if WAYLAND:
+            if self.anchor is not None:
+                width = self.root.get_preferred_size()[1].width - self.root.get_margin_start()
+                self.root.set_margin_start(max(EDGE, min(
+                    self.anchor - width // 2, self.get_allocated_width() - width - EDGE)))
+            return
         size = self.get_preferred_size()[1]
         a = self.area
         left = min(max(self.anchor - size.width // 2, a.x + EDGE),
@@ -185,8 +243,12 @@ class Popup(Gtk.Window):
         return True
 
     def _on_click(self, _w, ev):
-        x, y = self.get_position()
-        w, h = self.get_size()
+        if WAYLAND:
+            r = self.root.get_allocation()
+            x, y, w, h = r.x, r.y, r.width, r.height
+        else:
+            x, y = self.get_position()
+            w, h = self.get_size()
         if not (x <= ev.x_root < x + w and y <= ev.y_root < y + h):
             self.destroy()
         return True

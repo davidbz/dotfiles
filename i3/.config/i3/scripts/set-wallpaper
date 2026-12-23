@@ -2,15 +2,19 @@
 # Usage: set-wallpaper <image>
 # Sets the wallpaper and re-themes i3, polybar, kitty and rofi from its colors.
 img=$(realpath "$1") || { echo "usage: set-wallpaper <image>" >&2; exit 1; }
-feh --no-fehbg --bg-fill "$img"
+[ -n "$SWAYSOCK" ] || feh --no-fehbg --bg-fill "$img"
 if command -v wal >/dev/null; then
   wal -q -n -i "$img"        # writes ~/.cache/wal/*, recolors open terminals
 else
   mkdir -p ~/.cache/wal && echo "$img" > ~/.cache/wal/wal
 fi
 pkill -USR1 -x kitty         # kitty reloads its config (picks up new colors)
-i3-msg -q reload             # i3 window colors
-~/.config/i3/scripts/rice-start   # picom, polybar, autotiling
+if [ -n "$SWAYSOCK" ]; then
+  swaymsg -q reload          # window colors; also runs sway-start: wallpaper, waybar
+else
+  i3-msg -q reload           # i3 window colors
+  ~/.config/i3/scripts/rice-start   # picom, polybar, autotiling
+fi
 dunstctl reload 2>/dev/null       # notification colors
-command -v betterlockscreen >/dev/null && \
+[ -z "$SWAYSOCK" ] && command -v betterlockscreen >/dev/null && \
   betterlockscreen -u "$img" --fx dimblur >/dev/null 2>&1 &   # lock screen (slow, background)

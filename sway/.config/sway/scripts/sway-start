@@ -1,0 +1,45 @@
+#!/bin/sh
+# Session look, run by sway at login and on reload ($mod+Shift+r):
+# wallpaper -> pywal colors -> waybar. The X11 version is ~/.config/i3/scripts/rice-start.
+
+# One at a time: pywal reloads sway too, which starts this script again
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/sway-start.lock"
+flock 9
+
+WALL=$(~/.config/i3/scripts/wallpaper)
+swaymsg -q "output * bg \"$WALL\" fill"
+
+# First run with pywal: generate colors, then reload so sway picks up the window
+# colors. The reload starts this script again, so stop here.
+if [ ! -f ~/.cache/wal/colors-sway.conf ] || [ ! -f ~/.cache/wal/waybar-colors.css ]; then
+  wal -q -n -i "$WALL" 9>&- && { swaymsg -q reload; exit; }
+fi
+
+# GTK programs read their theme from here on Wayland, not from settings.ini
+ini() { sed -n "s/^$1=//p" ~/.config/gtk-3.0/settings.ini; }
+gset() { gsettings set org.gnome.desktop.interface "$1" "$2"; }
+gset gtk-theme "$(ini gtk-theme-name)"
+gset icon-theme "$(ini gtk-icon-theme-name)"
+gset cursor-theme "$(ini gtk-cursor-theme-name)"
+gset cursor-size "$(ini gtk-cursor-theme-size)"
+gset font-name "$(ini gtk-font-name)"
+
+# SwayFX (optional, replaces the sway package): the picom look. Plain sway has no effects.
+if sway --version | grep -qi swayfx; then
+  swaymsg -q 'corner_radius 10; blur enable; blur_passes 3; blur_radius 5'
+  swaymsg -q 'shadows enable; shadow_blur_radius 14; shadow_color #00000073; default_dim_inactive 0.05'
+  # rofi's layer covers the whole screen, so blur only where it draws something
+  swaymsg -q 'layer_effects "rofi" "blur enable; blur_ignore_transparent enable"'
+fi
+
+pkill -f '/autotiling$|bin/autotiling'
+autotiling >/dev/null 2>&1 9>&- &
+
+# Sticky notes (does nothing if they are already running)
+~/.config/i3/scripts/sticky-notes start >/dev/null 2>&1 9>&- &
+
+pkill -x waybar
+while pgrep -x waybar >/dev/null; do sleep 0.1; done
+. ~/.cache/wal/colors.sh
+sed "s/@ICON@/$color4/g" ~/.config/waybar/config.template.jsonc > ~/.cache/waybar.jsonc
+waybar -c ~/.cache/waybar.jsonc >~/.cache/waybar.log 2>&1 9>&- &

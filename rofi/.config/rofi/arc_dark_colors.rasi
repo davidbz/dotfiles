@@ -1,6 +1,6 @@
 /*******************************************************
- * ROFI Arc Dark colors for EndeavourOS
- * Maintainer: joekamprad <joekamprad@endeavouros.com>
+ * ROFI Arc Dark colors
+ * Maintainer: joekamprad
  *******************************************************/
 * {
     selected-normal-foreground:  rgba ( 249, 249, 249, 100 % );

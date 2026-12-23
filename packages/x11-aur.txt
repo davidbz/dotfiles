@@ -1,0 +1,3 @@
+# i3 desktop on X11 (AUR)
+i3lock-color
+betterlockscreen

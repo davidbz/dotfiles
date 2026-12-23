@@ -1,29 +1,33 @@
-# Official repo packages (pacman -S --needed)
+# Used by both desktops (official repo packages)
 # core
+base-devel
 git
+openssh
 stow
-# window manager + session
-i3-wm
-i3blocks
-picom
-polybar
+wget
+# display server + login screen
+mesa
+xorg-server
+lightdm
+lightdm-slick-greeter
+# network + audio
+networkmanager
+network-manager-applet
+pipewire
+pipewire-alsa
+pipewire-pulse
+wireplumber
+pavucontrol
+# session
 rofi
 dunst
 libnotify
 autotiling
-autorandr
-dex
+power-profiles-daemon
+xdg-utils
+imagemagick
 polkit-gnome
-xorg-setxkbmap
-xorg-xset
-xorg-xrandr
-xorg-xprop
-xdotool
-xclip
-feh
-scrot
 playerctl
-alsa-utils
 libpulse
 jq
 pacman-contrib
@@ -31,8 +35,9 @@ pacman-contrib
 python-gobject
 python-cairo
 python-i3ipc
-python-xlib
 gtk3
+uv
+docker
 # terminal + shell
 kitty
 zsh

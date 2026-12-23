@@ -1,0 +1,24 @@
+/* Floating islands, like the polybar ones. Colors come from pywal:
+   template ~/.config/wal/templates/waybar-colors.css */
+@import url("../../.cache/wal/waybar-colors.css");
+
+* { font-family: "JetBrainsMono Nerd Font", "Symbols Nerd Font", "Noto Sans"; font-size: 14.5px;
+    min-height: 0; border: none; border-radius: 0; box-shadow: none; text-shadow: none; }
+window#waybar { background: transparent; color: @fg; }
+
+#spaces, #window, #system, #devices, #clock, #tray {
+  background: @bg; border-radius: 15px; padding: 0 10px; margin-right: 8px; }
+#tray { margin-right: 0; }
+window#waybar.empty #window { background: transparent; }
+
+#workspaces button { padding: 0 9px; color: @muted; background: transparent;
+  border-bottom: 3px solid transparent; }
+#workspaces button.visible { color: @fg; }
+#workspaces button.focused { color: @fg; background: @bg-alt; border-bottom-color: @primary; }
+#workspaces button.urgent { background: @alert; color: @fg; }
+#mode { background: @accent; color: @bg-alt; padding: 0 9px; }
+
+#custom-calcifer, #cpu, #memory, #disk, #custom-docker, #custom-updates, #network,
+#custom-cam, #custom-mic, #pulseaudio, #custom-notes, #custom-lang { padding: 0 6px; }
+#clock.date, #clock.time { background: transparent; margin: 0; padding: 0 6px; }
+#network.disconnected, #pulseaudio.muted { color: @muted; }
