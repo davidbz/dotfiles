@@ -126,6 +126,7 @@
   "custom/notes": {
     "format": "<span font_family=\"JetBrainsMono Nerd Font, Symbols Nerd Font\" color=\"@ICON@\">󰎜</span>",
     "on-click": "~/.config/i3/scripts/sticky-notes new",
+    "on-click-middle": "~/.config/i3/scripts/sticky-notes board",
     "on-click-right": "~/.config/i3/scripts/sticky-notes show",
     "tooltip": false
   },

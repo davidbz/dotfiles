@@ -114,5 +114,7 @@ else
   link
   echo ":: building the Calcifer font for the bar"
   ~/.config/i3/scripts/calcifer-font
+  echo ":: handwriting fonts for the sticky notes"
+  ~/.config/i3/scripts/note-fonts
   echo ":: done, now reboot. Then pick a wallpaper: set-wallpaper <image>"
 fi

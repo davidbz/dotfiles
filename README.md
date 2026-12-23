@@ -53,6 +53,23 @@ in place: `~/.config/...` *is* the repo. If a real file is in the way, `install.
 `system/` holds the LightDM config; `install.sh` copies it to `/etc`.
 Package lists: `packages/{common,x11,wayland}.txt`, and `*-aur.txt` for the AUR.
 
+## Sticky notes and the board
+
+Click the note icon in the bar for a sticky note. `$mod+b` (or a middle click on the
+icon) opens the board: a see-through sheet over the desktop to
+draw on, with the tools and shortcuts of [Excalidraw](https://excalidraw.com). Press `?`
+there for the list.
+
+- Notes are the same on the desktop and on the board. What you draw on a note stays on it
+  and moves along; arrows stay attached to notes and shapes.
+- Each note also has a canvas of its own, saved in the note. The pencil on the note opens
+  it, and the note then shows a small picture of it; click that to open it again.
+- The board has no edges. Notes outside the desktop's part of it show only on the board,
+  as do drawings that are not on a note.
+- `B` clears the frosted background, to draw on or point at (laser, `K`) what is on screen.
+
+Everything is saved in `~/.local/share/sticky-notes/notes.json`.
+
 ## Theming
 
 `set-wallpaper <image>` sets the wallpaper and recolors everything from it.

@@ -1,0 +1,24 @@
+#!/bin/sh
+# The handwriting fonts of the sticky notes and their board, both under the SIL Open
+# Font License: Excalifont (Excalidraw's) and Playpen Sans Hebrew. Without them the
+# notes use Noto Sans.
+DIR=${XDG_DATA_HOME:-$HOME/.local/share}/fonts/sticky-notes
+GH=https://raw.githubusercontent.com
+mkdir -p "$DIR"
+
+get() {  # file, sha256, url
+  echo "$2  $DIR/$1" | sha256sum -c --status 2>/dev/null && return
+  tmp=$(mktemp)
+  if curl -fsSL -o "$tmp" "$3" && echo "$2  $tmp" | sha256sum -c --status; then
+    install -m644 "$tmp" "$DIR/$1"
+  else
+    echo "note-fonts: could not get $1" >&2
+  fi
+  rm -f "$tmp"
+}
+
+get Excalifont-Regular.woff2 e4423b318e11432aff2e6e865e300b7ca270f92321a3f56632268fede01c1b48 \
+  "$GH/excalidraw/excalidraw/21ffaf4d76bf8554c3ba5561ab8ff41ce89b55fa/packages/excalidraw/fonts/Excalifont/Excalifont-Regular-a88b72a24fb54c9f94e3b5fdaa7481c9.woff2"
+get PlaypenSansHebrew.ttf 0ec8a95033c5a01e1799c60b49ab76d9922a68f715a081fc1f5587e4d2bb5b69 \
+  "$GH/google/fonts/efaac6f6891370fe380336125152961922fcb112/ofl/playpensanshebrew/PlaypenSansHebrew%5Bwght%5D.ttf"
+fc-cache "$DIR"

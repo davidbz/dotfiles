@@ -22,6 +22,8 @@ bindsym $mod+l exec --no-startup-id $scripts/blur-lock
 # clipboard history
 bindsym Ctrl+Mod1+h exec --no-startup-id copyq toggle
 bindsym F1 exec --no-startup-id $scripts/keyhint-2
+# sticky notes board: draw over the desktop
+bindsym $mod+b exec --no-startup-id $scripts/sticky-notes board
 # screenshot: select an area, copies it to the clipboard
 bindsym Print exec --no-startup-id scrot -s -F - | xclip -selection clipboard -t image/png
 
