@@ -89,6 +89,8 @@ bindsym $mod+r mode "resize"
 
 ### programs and menus ###
 bindsym $mod+Return exec kitty
+# file manager
+bindsym $mod+y exec kitty yazi
 bindsym $mod+grave exec $scripts/dropdown
 bindsym $mod+Shift+e exec $scripts/powermenu
 bindsym $mod+Shift+p exec $scripts/power-profiles

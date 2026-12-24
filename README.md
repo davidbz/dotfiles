@@ -5,7 +5,7 @@ Arch desktop themed from the wallpaper with pywal, in two versions with the same
 - **X11** (default): i3, polybar, picom
 - **Wayland**: sway, waybar
 
-Both share rofi, dunst, kitty, zsh, the bar popups and the sticky notes.
+Both share rofi, dunst, kitty, yazi, zsh, the bar popups and the sticky notes.
 
 ## Install
 
@@ -44,6 +44,7 @@ in place: `~/.config/...` *is* the repo. If a real file is in the way, `install.
 | `rofi`    | `~/.config/rofi`             |
 | `dunst`   | `~/.config/dunst`            |
 | `kitty`   | `~/.config/kitty`            |
+| `yazi`    | `~/.config/yazi` (file manager) |
 | `wal`     | `~/.config/wal` (pywal templates) |
 | `gtk`     | `~/.config/gtk-3.0/settings.ini`, `~/.Xresources` (theme, icons, cursor) |
 | `autostart` | `~/.config/autostart` (stops duplicate autostarts) |

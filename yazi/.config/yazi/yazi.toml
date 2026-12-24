@@ -1,0 +1,10 @@
+[opener]
+view_image = [
+  { run = "feh --auto-zoom --borderless %s", orphan = true, desc = "feh", for = "unix" },
+]
+
+[open]
+prepend_rules = [
+  { mime = "image/*", use = "view_image" },
+]
+

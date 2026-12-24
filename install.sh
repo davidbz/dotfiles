@@ -27,7 +27,7 @@ done
 has() { [[ " ${STACKS[*]} " == *" $1 "* ]]; }
 
 # i3 is always linked: its scripts folder is shared by both desktops
-PACKAGES=(i3 rofi dunst kitty wal gtk zsh bin)
+PACKAGES=(i3 rofi dunst kitty yazi wal gtk zsh bin)
 has x11 && PACKAGES+=(picom polybar autostart)
 has wayland && PACKAGES+=(sway waybar)
 

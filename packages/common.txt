@@ -46,6 +46,15 @@ zsh-autosuggestions
 fzf
 eza
 bat
+# file manager, and what its previews and search use
+yazi
+ffmpegthumbnailer
+poppler
+fd
+ripgrep
+zoxide
+# opens images from yazi; also sets the wallpaper on X11
+feh
 # fonts
 ttf-jetbrains-mono-nerd
 ttf-nerd-fonts-symbols
