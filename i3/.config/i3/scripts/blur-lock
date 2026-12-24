@@ -5,6 +5,9 @@
 # picom is stopped while locked: with glx + vsync it can hang when DPMS turns the
 # monitor off, leaving a frozen image of the lock screen even after unlocking.
 
+# the password is typed in English
+~/.config/i3/scripts/lang-status --english
+
 # Wayland: swaylock with the wallpaper, in the pywal colors
 if [ -n "$SWAYSOCK" ]; then
   . ~/.cache/wal/colors.sh

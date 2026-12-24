@@ -3,7 +3,8 @@
 
 Prints EN or the Hebrew label, and flashes a large popup mid-screen on every switch.
 Tells the layouts apart by writing direction, so it fits us + il only.
-`lang-status --next` switches to the other layout (bar click).
+`lang-status --next` switches to the other layout (bar click),
+`lang-status --english` to English (blur-lock, for the password).
 """
 import ctypes
 import os
@@ -14,9 +15,11 @@ SHOW_MS = 700
 WIDTH, HEIGHT = 190, 140  # fits 72px text
 
 
-def next_layout():
+def switch_layout(english=False):
+    """To the other layout, or to English, which is the first one."""
     if os.environ.get("SWAYSOCK"):
-        os.execvp("swaymsg", ["swaymsg", "-q", "input type:keyboard xkb_switch_layout next"])
+        os.execvp("swaymsg", ["swaymsg", "-q", "input type:keyboard xkb_switch_layout "
+                              + ("0" if english else "next")])
     x = ctypes.CDLL("libX11.so.6")
     x.XOpenDisplay.restype = ctypes.c_void_p
     display = ctypes.c_void_p(x.XOpenDisplay(None))
@@ -25,12 +28,12 @@ def next_layout():
     state = (ctypes.c_ubyte * 64)()  # XkbStateRec: group, locked_group, ...
     use_core_kbd = 0x100
     x.XkbGetState(display, use_core_kbd, state)
-    x.XkbLockGroup(display, use_core_kbd, 0 if state[1] else 1)
+    x.XkbLockGroup(display, use_core_kbd, 0 if english or state[1] else 1)
     x.XCloseDisplay(display)
 
 
-if "--next" in sys.argv[1:]:
-    next_layout()
+if {"--next", "--english"} & set(sys.argv[1:]):
+    switch_layout("--english" in sys.argv[1:])
     sys.exit()
 
 import cairo
