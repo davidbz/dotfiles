@@ -1,0 +1,5 @@
+# Added to the default keys; F1 in yazi lists them all
+[mgr]
+prepend_keymap = [
+  { on = "<Delete>", run = "remove", desc = "Trash selected files" },
+]
