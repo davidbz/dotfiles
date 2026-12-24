@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Weather by the hour, for the polybar weather module, colored by pywal.
+
+Click a day, scroll or Left / Right: another day   Home: today
+Esc, q or a click outside: close.   Running it again also closes it.
+"""
+import datetime as dt
+import threading
+import time
+
+import weatherlib
+from popuplib import GLib, Gtk, Popup, button, label, run
+
+COLUMNS = 8   # three rows of eight hours
+
+CSS = """
+.big {{ font-size: 32px; font-weight: 800; color: {primary}; }}
+.bigsky {{ font-size: 34px; color: {accent}; }}
+.what {{ font-size: 14px; font-weight: 700; }}
+.sub {{ font-size: 11px; color: alpha({fg}, 0.7); }}
+.cell {{ padding: 5px 0; border-radius: 9px; }}
+.hour {{ font-size: 11px; color: alpha({fg}, 0.7); }}
+.sky {{ font-size: 18px; color: {accent}; }}
+.temp {{ font-size: 13px; font-weight: 700; }}
+.rain {{ font-size: 10px; color: {primary}; }}
+.past {{ opacity: 0.4; }}
+.now {{ background-color: {primary}; }}
+.now label {{ color: {bg}; }}
+.day {{ padding: 5px 0; }}
+.picked {{ background-color: alpha({primary}, 0.25); }}
+"""
+
+
+def rain(chance):
+    return f"{chance}%" if chance and chance >= 10 else ""
+
+
+class WeatherPopup(Popup):
+    def __init__(self):
+        super().__init__("weather-popup")
+        for w in self.root.get_children():  # the bar's clock is enough here
+            self.root.remove(w)
+        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.root.pack_start(self.body, False, False, 0)
+        self.saved = weatherlib.load()
+        self.day = 0
+        self.hour = None
+        self.failed = False
+        self.draw()
+        if not self.saved or time.time() - self.saved["time"] > weatherlib.EVERY:
+            threading.Thread(target=self.fetch, daemon=True).start()
+
+    def fetch(self):
+        GLib.idle_add(self.fetched, weatherlib.check())
+
+    def fetched(self, worked):
+        self.failed = not worked
+        self.saved = weatherlib.load() or self.saved
+        self.draw()
+        return False
+
+    def dates(self):
+        """The days in the forecast from today on (it may be from before midnight)."""
+        today = weatherlib.local_now(self.saved["data"]).date().isoformat()
+        return [d for d in self.saved["data"]["daily"]["time"] if d >= today]
+
+    # drawing
+
+    def draw(self):
+        for w in self.body.get_children():
+            w.destroy()
+        dates = self.dates() if self.saved else []
+        if dates:
+            self.day = min(self.day, len(dates) - 1)
+            now = weatherlib.local_now(self.saved["data"])
+            self.hour = now.replace(minute=0, second=0, microsecond=0)
+            self.draw_head(dates[self.day])
+            self.draw_rule()
+            self.draw_hours(dates[self.day])
+            self.draw_rule()
+            self.draw_days(dates)
+        else:
+            self.body.pack_start(label(
+                "No location in ~/.config/weather-location" if not weatherlib.location()
+                else "Can't reach open-meteo.com" if self.failed else "Loading…",
+                None, "what"), False, False, 0)
+        self.body.show_all()
+        if self.get_visible():
+            self.place()
+
+    def draw_rule(self):
+        rule = Gtk.Box()
+        rule.set_name("rule")
+        self.body.pack_start(rule, False, False, 0)
+
+    def draw_head(self, date):
+        data = self.saved["data"]
+        daily = data["daily"]
+        i = daily["time"].index(date)
+        high, low = (weatherlib.degrees(daily[f"temperature_2m_{k}"][i]) for k in ("max", "min"))
+        sun = f"sun {daily['sunrise'][i][-5:]}–{daily['sunset'][i][-5:]}"
+        if self.day == 0:
+            now = data["current"]
+            code, light = now["weather_code"], now["is_day"]
+            big = weatherlib.degrees(now["temperature_2m"])
+            subs = [f"feels {weatherlib.degrees(now['apparent_temperature'])} · high {high} · low {low}",
+                    f"humidity {now['relative_humidity_2m']}% · "
+                    f"wind {round(now['wind_speed_10m'])} km/h · {sun}"]
+            when = "now"
+        else:
+            code, light, big = daily["weather_code"][i], True, high
+            subs = [f"high {high} · low {low}",
+                    f"rain {daily['precipitation_probability_max'][i] or 0}% · {sun}"]
+            when = f"{dt.date.fromisoformat(date):%A %-d %B}"
+        head = Gtk.Box(spacing=14)
+        head.pack_start(label(weatherlib.icon(code, light), None, "bigsky"), False, False, 0)
+        head.pack_start(label(big, None, "big"), False, False, 0)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        for line, style in ((f"{weatherlib.describe(code)}, {when}", "what"),
+                            *((s, "sub") for s in subs)):
+            w = label(line, None, style)
+            w.set_xalign(0)
+            text.pack_start(w, False, False, 0)
+        head.pack_start(text, False, False, 0)
+        self.body.pack_start(head, False, False, 0)
+
+    def draw_hours(self, date):
+        hourly = self.saved["data"]["hourly"]
+        grid = Gtk.Grid(column_spacing=2, row_spacing=2, column_homogeneous=True)
+        slots = [i for i, t in enumerate(hourly["time"]) if t.startswith(date)]
+        for n, i in enumerate(slots):
+            at = dt.datetime.fromisoformat(hourly["time"][i])
+            cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            cell.set_size_request(50, -1)
+            style = cell.get_style_context()
+            style.add_class("cell")
+            if at < self.hour:
+                style.add_class("past")
+            elif at == self.hour:
+                style.add_class("now")
+            for text, name in (
+                    (f"{at:%H}", "hour"),
+                    (weatherlib.icon(hourly["weather_code"][i], hourly["is_day"][i]), "sky"),
+                    (weatherlib.degrees(hourly["temperature_2m"][i]), "temp"),
+                    (rain(hourly["precipitation_probability"][i]), "rain")):
+                cell.pack_start(label(text, None, name), False, False, 0)
+            grid.attach(cell, n % COLUMNS, n // COLUMNS, 1, 1)
+        self.body.pack_start(grid, False, False, 0)
+
+    def draw_days(self, dates):
+        daily = self.saved["data"]["daily"]
+        row = Gtk.Box(homogeneous=True, spacing=2)
+        for n, date in enumerate(dates):
+            i = daily["time"].index(date)
+            b = button("", lambda n=n: self.go(n), "day")
+            b.remove(b.get_child())
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            high, low = (weatherlib.degrees(daily[f"temperature_2m_{k}"][i])
+                         for k in ("max", "min"))
+            for text, name in (
+                    ("Today" if n == 0 else f"{dt.date.fromisoformat(date):%a}", "hour"),
+                    (weatherlib.icon(daily["weather_code"][i]), "sky"),
+                    (high, "temp"), (low, "hour"),
+                    (rain(daily["precipitation_probability_max"][i]), "rain")):
+                box.pack_start(label(text, None, name), False, False, 0)
+            b.add(box)
+            if n == self.day:
+                b.get_style_context().add_class("picked")
+            row.pack_start(b, True, True, 0)
+        self.body.pack_start(row, False, False, 0)
+
+    # actions
+
+    def go(self, day):
+        if self.saved and 0 <= day < len(self.dates()):
+            self.day = day
+            GLib.idle_add(self.draw)  # once the click is over: it destroys the button
+
+    def on_tick(self, now):
+        if self.saved and self.hour and \
+                weatherlib.local_now(self.saved["data"]) >= self.hour + dt.timedelta(hours=1):
+            self.draw()
+
+    def on_scroll_step(self, step):
+        self.go(self.day + step)
+
+    def on_key_name(self, key, char):
+        if key in ("Escape", "q"):
+            self.destroy()
+        elif key in ("Home", "t"):
+            self.go(0)
+        elif key in ("Left", "h", "Right", "l"):
+            self.go(self.day + (-1 if key in ("Left", "h") else 1))
+
+
+if __name__ == "__main__":
+    run("weather-popup", WeatherPopup, CSS)

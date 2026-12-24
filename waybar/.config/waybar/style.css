@@ -19,6 +19,6 @@ window#waybar.empty #window { background: transparent; }
 #mode { background: @accent; color: @bg-alt; padding: 0 9px; }
 
 #custom-calcifer, #cpu, #memory, #disk, #custom-docker, #custom-updates, #network,
-#custom-cam, #custom-mic, #pulseaudio, #custom-notes, #custom-lang { padding: 0 6px; }
+#custom-cam, #custom-mic, #pulseaudio, #custom-notes, #custom-lang, #custom-weather { padding: 0 6px; }
 #clock.date, #clock.time { background: transparent; margin: 0; padding: 0 6px; }
 #network.disconnected, #pulseaudio.muted { color: @muted; }

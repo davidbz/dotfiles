@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Current weather for polybar (custom/script with tail = true).
+
+Checks every 15 minutes. Prints an empty line (module hidden) without a
+location, or when the last reading is too old. See weatherlib.py.
+"""
+import os
+import signal
+import sys
+import time
+
+import weatherlib
+
+COLOR = os.environ.get("ICON_COLOR", "")
+
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+parent = os.getppid()
+shown, tried, place = None, 0.0, None
+while os.getppid() == parent:  # stop if polybar died
+    saved = weatherlib.load()
+    text = ""
+    if saved:
+        now = saved["data"]["current"]
+        pic = weatherlib.icon(now["weather_code"], now["is_day"])
+        if COLOR:
+            pic = f"%{{F{COLOR}}}{pic}%{{F-}}"
+        text = f"{pic} {weatherlib.degrees(now['temperature_2m'])}"
+    if text != shown:
+        try:
+            print(text, flush=True)
+        except BrokenPipeError:
+            os._exit(0)
+        shown = text
+    if weatherlib.location() != place:  # the file was edited
+        place, tried = weatherlib.location(), 0.0
+    due = not saved or time.time() - saved["time"] > weatherlib.EVERY
+    if place and due and time.time() - tried > weatherlib.RETRY:
+        tried = time.time()
+        if weatherlib.check():
+            continue
+    time.sleep(3)

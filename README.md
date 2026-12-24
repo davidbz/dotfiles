@@ -29,6 +29,8 @@ symlinks. Not included, because they depend on the machine:
 - the login screen picture: `/usr/share/backgrounds/login-wallpaper.jpg`
 - the monitor layout: save yours with `autorandr --save arandrconfig` (X11), or put
   `output` lines in `~/.config/sway/local.conf` (Wayland)
+- the place for the weather in the bar: put its `latitude longitude` in
+  `~/.config/weather-location`; without it, no weather is shown
 
 Each top-level folder is a [GNU Stow](https://www.gnu.org/software/stow/) package that
 mirrors `$HOME`. For example, `i3/.config/i3` becomes `~/.config/i3`. Edit files
