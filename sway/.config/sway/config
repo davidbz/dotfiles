@@ -51,6 +51,8 @@ bindsym $mod+9 workspace $ws9
 bindsym $mod+Shift+9 move container to workspace $ws9
 bindsym $mod+0 workspace $ws10
 bindsym $mod+Shift+0 move container to workspace $ws10
+# jump back to the last used workspace
+bindsym $mod+BackSpace workspace back_and_forth
 bindsym $mod+Tab workspace next
 bindsym $mod+Shift+Tab workspace prev
 bindsym $mod+Shift+n exec $scripts/empty_workspace

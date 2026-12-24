@@ -63,6 +63,8 @@ mode "resize" {
 }
 
 ### workspaces ###
+# jump back to the last used workspace
+bindsym $mod+BackSpace workspace back_and_forth
 bindsym $mod+Tab workspace next
 bindsym $mod+Shift+Tab workspace prev
 bindsym $mod+Shift+n exec --no-startup-id $scripts/empty_workspace
