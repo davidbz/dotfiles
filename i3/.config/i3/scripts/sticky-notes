@@ -16,7 +16,8 @@ it opens: notes there are on the desktop too, with what is drawn on them. Other 
 show only on the board. Each note also has a canvas of its own, saved in the note: the
 pencil opens it, and the note shows a small picture of it.
 
-Notes and drawings are saved in ~/.local/share/sticky-notes/notes.json.
+Notes and drawings are saved in ~/.local/share/sticky-notes/notes.json, and pasted
+pictures in the images folder next to it.
 """
 import json
 import os
@@ -31,6 +32,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk
 
+import picturelib
 import sketchlib as sk
 from boardlib import Board, TextHistory, plain_key
 from popuplib import BAR_SPACE, EDGE, WAYLAND, ask_pointer, button, layer_window
@@ -519,6 +521,7 @@ class App(Gtk.Application):
             if isinstance(saved, list):     # from before there was a board
                 saved = {"elements": [{**d, "type": "note", "hmin": d["h"]} for d in saved]}
             self.scene = sk.Scene(sk.clean(d) for d in saved["elements"])
+            picturelib.tidy(sk.pictures(self.scene.els.values()))
         except FileNotFoundError:
             return
         except (ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
@@ -668,6 +671,7 @@ class App(Gtk.Application):
         self.scene.reset()
         self.path, self.direct = [], bool(note)
         self.board = self.show_board(x, y)
+        self.board.pointer = (x - self.board.home[0], y - self.board.home[1])
         if note:
             self.enter_note(note.id)
         # once it is there: the notes are on it in the same places
@@ -734,6 +738,7 @@ class App(Gtk.Application):
                 self.scene.put(e.but(desk=self.on_screen(x, y)))
         self.board = None
         self.tucked = False
+        picturelib.forget()
         self.show_notes()
         self.hide_board(board, restore)
         self.save_soon()

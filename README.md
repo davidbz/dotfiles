@@ -64,11 +64,14 @@ there for the list.
   and moves along; arrows stay attached to notes and shapes.
 - Each note also has a canvas of its own, saved in the note. The pencil on the note opens
   it, and the note then shows a small picture of it; click that to open it again.
+- `Ctrl+V` pastes pictures: a screenshot, an image from the browser, or picture files copied
+  in a file manager. Pasted over a note, a picture is made to fit on it.
 - The board has no edges. Notes outside the desktop's part of it show only on the board,
   as do drawings that are not on a note.
 - `B` clears the frosted background, to draw on or point at (laser, `K`) what is on screen.
 
-Everything is saved in `~/.local/share/sticky-notes/notes.json`.
+Everything is saved in `~/.local/share/sticky-notes`: `notes.json`, and the pasted pictures
+in `images`. Pictures that are no longer used go to the trash at the next start.
 
 ## Theming
 

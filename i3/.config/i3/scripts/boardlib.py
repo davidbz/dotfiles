@@ -3,14 +3,16 @@ the tools and shortcuts of Excalidraw. sketchlib has the elements; sticky-notes 
 the board and turns its notes back into desktop notes when it closes."""
 import json
 import math
+import re
 import time
 
 import cairo
 import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, GLib, Gtk
+from gi.repository import Gdk, Gio, GLib, Gtk
 
+import picturelib
 import sketchlib as sk
 from popuplib import WAYLAND, palette
 
@@ -19,6 +21,7 @@ CTRL, SHIFT, ALT = (Gdk.ModifierType.CONTROL_MASK, Gdk.ModifierType.SHIFT_MASK,
 NOTE_SIZE = (240, 200)
 ZOOM = (0.1, 8)
 CLIP = "sticky-board"        # marks copied elements in the clipboard
+PICTURES = ("image/png", "image/jpeg", "image/webp", "image/gif")   # best first
 
 # name, key, number, icon, hint. Icons: M/L/C as in SVG, O cx cy rx ry, F fills
 TOOLS = [
@@ -115,7 +118,8 @@ HELP = [
     ("Edit", [("Ctrl+Z  Ctrl+Shift+Z", "undo, redo"), ("Ctrl+C X V D", "copy, cut, paste, duplicate"),
               ("Alt+drag", "drag a copy"), ("Ctrl while dragging", "no snapping"),
               ("Ctrl+G  Ctrl+Shift+G", "group, ungroup"), ("Ctrl+[  Ctrl+]", "send back, bring forward"),
-              ("Shift+Alt+C", "copy as a picture"), ("arrows", "nudge (Shift: further)"),
+              ("Shift+Alt+C", "copy as a picture"),
+              ("Ctrl+V", "also pastes pictures and picture files"), ("arrows", "nudge (Shift: further)"),
               ("Esc", "stop, deselect; twice: close")]),
 ]
 
@@ -243,13 +247,15 @@ class Board(Gtk.Window):
         self.canvas.add_events(
             Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
             | Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.SCROLL_MASK
-            | Gdk.EventMask.SMOOTH_SCROLL_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+            | Gdk.EventMask.SMOOTH_SCROLL_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK
+            | Gdk.EventMask.ENTER_NOTIFY_MASK)
         self.canvas.connect("draw", self._on_draw)
         self.canvas.connect("size-allocate", lambda *_: GLib.idle_add(
             lambda: self.app.board is self and self.refresh() and False))
         self.canvas.connect("button-press-event", self._on_press)
         self.canvas.connect("button-release-event", self._on_release)
         self.canvas.connect("motion-notify-event", self._on_motion)
+        self.canvas.connect("enter-notify-event", self._on_enter)
         self.canvas.connect("scroll-event", self._on_scroll)
         self.connect("key-press-event", self._on_key)
         self.connect("key-release-event", self._on_key_up)
@@ -473,10 +479,10 @@ class Board(Gtk.Window):
         kinds = {e.type for e in els} or ({self.tool} & set(sk.TYPES))
         text = "text" in kinds or any(e.text and e.type != "note" for e in els)
         shown = {
-            "color": "note" in kinds, "stroke": kinds - {"note"}, "fill": kinds & set(sk.BOXES),
-            "width": kinds - {"note", "text"}, "dash": kinds & {*sk.BOXES, *sk.LINES},
+            "color": "note" in kinds, "stroke": kinds - {"note", "image"}, "fill": kinds & set(sk.BOXES),
+            "width": kinds - {"note", "text", "image"}, "dash": kinds & {*sk.BOXES, *sk.LINES},
             "rough": kinds & {*sk.BOXES, *sk.LINES},
-            "round": kinds & {"rect", "diamond", *sk.LINES}, "size": text,
+            "round": kinds & {"rect", "diamond", "image", *sk.LINES}, "size": text,
             "opacity": kinds, "layers": els, "actions": els,
             "inside": len(els) == 1 and "note" in kinds}
         now = {k: self._value(k, els) for k in (*self.style,)}
@@ -503,7 +509,7 @@ class Board(Gtk.Window):
 
     def _value(self, key, els):
         """The value the selection has in common, or None if it differs."""
-        users = {"color": ("note",), "fill": sk.BOXES, "stroke": set(sk.TYPES) - {"note"}}
+        users = {"color": ("note",), "fill": sk.BOXES, "stroke": set(sk.TYPES) - {"note", "image"}}
         values = {e[key] for e in els if e.type in users.get(key, sk.TYPES)}
         return values.pop() if len(values) == 1 else None if values else self.style[key]
 
@@ -853,9 +859,11 @@ class Board(Gtk.Window):
             (x0, y0, x1, y1), c, angle, e = self._sel_box(), (0, 0), 0, None
         mx, my = (x0 + x1) / 2, (y0 + y1) / 2
         spots = [("nw", x0, y0), ("ne", x1, y0), ("se", x1, y1), ("sw", x0, y1)]
-        if e and (y1 - y0) * self.zoom > 50:
+        if e and e.type == "image":
+            pass                 # only corners: the sides would distort it
+        elif e and (y1 - y0) * self.zoom > 50:
             spots += [("e", x1, my), ("w", x0, my)]
-        if e and e.type != "text" and (x1 - x0) * self.zoom > 50:
+        if e and e.type not in ("text", "image") and (x1 - x0) * self.zoom > 50:
             spots += [("n", mx, y0), ("s", mx, y1)]
         elif e and e.type == "text" and (y1 - y0) * self.zoom <= 50:
             spots += [("e", x1, my), ("w", x0, my)]
@@ -1010,6 +1018,10 @@ class Board(Gtk.Window):
         self.canvas.queue_draw()
         return True
 
+    def _on_enter(self, _w, ev):
+        self.pointer = (ev.x, ev.y)
+        return False
+
     def _hover(self, x, y, ev):
         if self.space:
             self.set_cursor("grab")
@@ -1061,7 +1073,7 @@ class Board(Gtk.Window):
             if e is None:       # also the inside of an empty shape
                 e = next((e for e in reversed(self.scene.els.values())
                           if e.type in sk.BOXES and sk.inside(x, y, sk.outline(e))), None)
-            if e and e.type == "pen":
+            if e and e.type in ("pen", "image"):
                 return
             if e and e.inside and y > e.y + e.h - sk.PREVIEW:
                 self.enter_note(e.id)
@@ -1333,13 +1345,16 @@ class Board(Gtk.Window):
             if "n" in name or "s" in name:
                 grow = dy if "s" in name else -dy
                 top, bottom = e.y - grow, e.y + e.h + grow
-        low = sk.NOTE_MIN if e.type == "note" else (2, 2)
+        # a picture keeps its shape, and Shift lets go of it
+        keep = e.type == "text" or bool(state & SHIFT) != (e.type == "image")
+        low = (sk.NOTE_MIN if e.type == "note" else
+               (min(8, e.w), min(8, e.h)) if e.type == "image" else (2, 2))
         if e.type == "text" and len(name) == 1:
             low = (30, 2)
         w, h = right - left, bottom - top
-        if e.type in ("note", "text") or state & SHIFT:
+        if e.type in ("note", "text", "image") or keep:
             w, h = max(w, low[0]), max(h, low[1])
-        if (state & SHIFT or e.type == "text") and len(name) == 2 and e.w and e.h:
+        if keep and len(name) == 2 and e.w and e.h:
             k = max(w / e.w, h / e.h, 6 / e.size if e.type == "text" else 0)
             w, h = e.w * k, e.h * k
         if middle == 2:
@@ -1505,6 +1520,8 @@ class Board(Gtk.Window):
         self._add_copies(self.scene.copies(self.scene.with_riders(self.sel), 16, 16))
 
     def _add_copies(self, els):
+        if self.tool != "select":
+            self.set_tool("select")
         self.scene.put(*els)
         self.sel = {e.id for e in els}
         self.commit()
@@ -1545,10 +1562,94 @@ class Board(Gtk.Window):
             self.clipboard().set_text(json.dumps(data, ensure_ascii=False), -1)
 
     def paste(self):
-        self.clipboard().request_text(lambda _c, text: self._pasted(text))
+        self.clipboard().request_targets(lambda _c, targets, *_: self._later(
+            self._paste_from, {t.name() for t in targets or ()}))
+
+    @staticmethod
+    def _later(ask, *args):
+        """Ask the clipboard the next question, but not from within the last answer: GTK
+        cleans that up afterwards, and the owner of a big picture takes it for a sign to
+        go on sending."""
+        GLib.idle_add(lambda: ask(*args) and False)
+
+    def can_paste(self):
+        # the clipboard answers later: the board may be busy or closed by then
+        return self.app.board is self and not self.editing and not self.act
+
+    def _paste_from(self, kinds):
+        """Pick what to paste from the kinds of data on the clipboard."""
+        if "text/uri-list" in kinds:
+            self.clipboard().request_uris(
+                lambda _c, uris: self._pasted_files(uris) or self._later(self._paste_picture, kinds))
+        else:
+            self._paste_picture(kinds)
+
+    def _paste_picture(self, kinds):
+        def text(use):
+            self.clipboard().request_text(lambda _c, t: use(t))
+        if not any(k.startswith("image/") for k in kinds):
+            text(self._pasted)
+        elif kinds & {"UTF8_STRING", "text/plain", "text/plain;charset=utf-8", "STRING"}:
+            # spreadsheets add a picture of the text, browsers add the address of a picture
+            text(lambda t: self._later(self._request_picture, kinds) if not t or re.fullmatch(
+                r"\s*(https?|file|data|blob):\S+\s*", t) else self._pasted(t))
+        else:
+            self._request_picture(kinds)
+
+    def _request_picture(self, kinds):
+        kind = next((k for k in PICTURES if k in kinds), None)
+        if kind:        # the file as it is
+            def came(_c, data):      # get_data crashes if there is none
+                self._pasted_pictures([picturelib.add(data.get_data())
+                                       if data.get_length() > 0 else None])
+            self.clipboard().request_contents(Gdk.Atom.intern(kind, False), came)
+        else:
+            def got(_c, pixbuf):
+                ok, data = pixbuf.save_to_bufferv("png", [], []) if pixbuf else (False, None)
+                self._pasted_pictures([picturelib.add(data) if ok else None])
+            self.clipboard().request_image(got)
+
+    def _pasted_files(self, uris):
+        """Files copied in a file manager. False if there is no picture among them."""
+        paths = [Gio.File.new_for_uri(u).get_path() for u in uris or ()]
+        found = [p for p in (picturelib.add_file(p) for p in paths[:50] if p) if p]
+        if found:
+            self._pasted_pictures(found)
+        return bool(found)
+
+    def _pasted_pictures(self, found):
+        """found: name, width and height of each picture, None if it can't be read."""
+        if not self.can_paste():
+            return
+        if None in found:
+            self.hint.set_text("This picture can't be read")
+            return
+        x, y = self.to_board(*self.pointer)
+        w, h = self.size()
+        area = (*self.to_board(w * 0.04, h * 0.1), *self.to_board(w * 0.96, h * 0.92))
+        most = ((area[2] - area[0]) * 0.65, (area[3] - area[1]) * 0.65)
+        note = self.element_at(x, y, lambda e: e.type == "note")
+        if note:         # small enough to lie on the note, so it stays with it
+            _, top, _, text = sk.label_box(note)
+            top += text + 4 if note.text.strip() else 0
+            foot = note.y + note.h - 8 - (sk.PREVIEW if note.inside else 0)
+            if foot - top < 50:
+                top = note.y + sk.HEADER + 4
+            area = (note.x + 8, top, note.x + note.w - 8, max(foot, top + 50))
+            most = (area[2] - area[0], area[3] - area[1])
+        new = []
+        for i, (name, pw, ph) in enumerate(found):
+            k = min(1, most[0] / pw, most[1] / ph)
+            w, h, step = max(pw * k, 1), max(ph * k, 1), i * 24 / self.zoom
+            # around the pointer, but in view
+            left = max(area[0], min(x - w / 2 + step, area[2] - w))
+            top = max(area[1], min(y - h / 2 + step, area[3] - h))
+            new.append(sk.make("image", image=name, x=float(round(left)), y=float(round(top)),
+                               w=float(w), h=float(h), round=False))
+        self._add_copies(new)
 
     def _pasted(self, text):
-        if not text or self.editing or not self.get_visible():
+        if not text or not self.can_paste():
             return
         x, y = self.to_board(*self.pointer)
         try:
@@ -1623,7 +1724,7 @@ class Board(Gtk.Window):
         elif name in ("Delete", "BackSpace"):
             self.delete()
         elif name in ("Return", "KP_Enter"):
-            if len(self.sel) == 1 and self.scene.els[next(iter(self.sel))].type != "pen":
+            if len(self.sel) == 1 and self.scene.els[next(iter(self.sel))].type not in ("pen", "image"):
                 self.write(next(iter(self.sel)))
         elif name in ("Left", "Right", "Up", "Down"):
             d = 10 if shift else 1

@@ -14,6 +14,8 @@ gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Pango, PangoCairo
 
+import picturelib
+
 FONT = "Excalifont, Playpen Sans Hebrew, Noto Sans"
 NOTE_FONT = 18
 HEADER = 26             # the strip on top of a note
@@ -25,12 +27,13 @@ GAP = 7                 # between an arrow's tip and what it points at
 
 BOXES = ("rect", "diamond", "ellipse")
 LINES = ("line", "arrow")
-TYPES = BOXES + LINES + ("pen", "text", "note")
+TYPES = BOXES + LINES + ("pen", "text", "note", "image")
 DEFAULTS = {"x": 0.0, "y": 0.0, "w": 0.0, "h": 0.0, "angle": 0.0, "seed": 1,
             "stroke": "ink", "fill": "none", "fillstyle": "hachure", "width": 2,
             "dash": "solid", "rough": 1, "round": True, "opacity": 100, "text": "",
             "size": 20, "wrap": False, "group": None, "points": (), "start": None,
             "end": None, "color": 0, "hmin": 0.0, "desk": True,
+            "image": "",       # the name of the picture, see picturelib
             "inside": ()}      # inside: the elements on a note's own canvas
 CHOICES = {"fillstyle": ("hachure", "cross", "solid"), "dash": ("solid", "dashed", "dotted")}
 # a change to one of these needs new paths
@@ -120,6 +123,8 @@ def clean(data):
         e["fill"] = "none"
     if e["type"] in LINES + ("pen",) and len(e["points"]) < (1 if e["type"] == "pen" else 2):
         raise ValueError("no points")
+    if e["type"] == "image" and not picturelib.is_name(e["image"]):
+        raise ValueError("no picture")
     e["size"], e["width"] = max(4, min(e["size"], 400)), max(1, min(e["width"], 20))
     e["w"], e["h"] = max(0.0, e["w"]), max(0.0, e["h"])
     if e["type"] == "note":
@@ -228,7 +233,7 @@ def corners(e):
 def radius(e):
     if e.type == "note":
         return 8
-    return min(32, min(e.w, e.h) * 0.25) if e.round and e.type in BOXES else 0
+    return min(32, min(e.w, e.h) * 0.25) if e.round and e.type in BOXES + ("image",) else 0
 
 
 def trimmed(e):
@@ -288,7 +293,7 @@ def hit(e, x, y, slack):
             return bool(e.text) and label_hit(e, x, y)
         return distance(x, y, outline(e)) <= m or (bool(e.text) and label_hit(e, x, y))
     shape = outline(e)
-    if e.type in ("text", "note") or e.fill != "none" or e.text:
+    if e.type in ("text", "note", "image") or e.fill != "none" or e.text:
         if inside(x, y, shape):
             return True
     return distance(x, y, shape + shape[:1]) <= slack
@@ -616,6 +621,23 @@ def _draw_note(cr, e, papers, skip_text):
     cr.restore()
 
 
+def _draw_image(cr, e, stroke):
+    if not e.angle:      # on whole pixels, or it gets blurry
+        x, y = cr.user_to_device(0, 0)
+        cr.translate(*cr.device_to_user_distance(round(x) - x, round(y) - y))
+    for x, y in local_outline(e):
+        cr.line_to(x, y)
+    cr.close_path()
+    if not picturelib.fill(cr, e.image, e.w, e.h):
+        cr.move_to(0, 0)         # the file is gone: a crossed box
+        cr.line_to(e.w, e.h)
+        cr.move_to(e.w, 0)
+        cr.line_to(0, e.h)
+        cr.set_source_rgba(*stroke, 0.5)
+        cr.set_line_width(1.5)
+        cr.stroke()
+
+
 def draw(cr, e, papers, paper=False, skip_text=False, fade=1.0):
     """Draw an element. paper: it lies on a note, so use the darker colors."""
     alpha = e.opacity / 100 * fade
@@ -636,6 +658,8 @@ def draw(cr, e, papers, paper=False, skip_text=False, fade=1.0):
             if path:
                 cr.append_path(path)
                 cr.fill()
+    elif e.type == "image":
+        _draw_image(cr, e, stroke)
     elif e.type != "text":
         _draw_shape(cr, e, stroke, paper, bool(e.text) or skip_text)
     if e.text and not skip_text and e.type != "note":
@@ -724,6 +748,11 @@ def touch(e, target, origin):
         return target
     t = max(0, best - GAP / length)
     return ox + dx * t, oy + dy * t
+
+
+def pictures(els):
+    """The names of the pictures in use, also on the canvases inside notes."""
+    return {e.image for e in els if e.image}.union(*(pictures(e.inside) for e in els if e.inside))
 
 
 # --- the board's content ------------------------------------------------------
