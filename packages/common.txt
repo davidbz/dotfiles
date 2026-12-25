@@ -1,6 +1,8 @@
 # Used by both desktops (official repo packages)
 # core
 base-devel
+# fallback kernel, in case an update breaks the main one
+linux-lts
 git
 openssh
 stow
