@@ -116,6 +116,7 @@ HELP = [
               ("Ctrl+0", "back to the desktop view"), ("Shift+1", "show everything"),
               ("B", "see the screen clearly / frosted")]),
     ("Edit", [("Ctrl+Z  Ctrl+Shift+Z", "undo, redo"), ("Ctrl+C X V D", "copy, cut, paste, duplicate"),
+              ("Ctrl+Del", "clear everything"),
               ("Alt+drag", "drag a copy"), ("Ctrl while dragging", "no snapping"),
               ("Ctrl+G  Ctrl+Shift+G", "group, ungroup"), ("Ctrl+[  Ctrl+]", "send back, bring forward"),
               ("Shift+Alt+C", "copy as a picture"),
@@ -363,9 +364,10 @@ class Board(Gtk.Window):
         self.percent.connect("clicked", lambda *_: self.go_home())
         self.undo_b = self._button(ICONS["undo"], "Undo  (Ctrl+Z)", lambda: self.step(True))
         self.redo_b = self._button(ICONS["redo"], "Redo  (Ctrl+Shift+Z)", lambda: self.step(False))
+        self.clear_b = self._button(ICONS["trash"], "Clear everything  (Ctrl+Del)", self.clear_all)
         self.lost = Gtk.Button(label="Show everything", can_focus=False, no_show_all=True)
         self.lost.connect("clicked", lambda *_: self.show_all_content())
-        for b in (minus, self.percent, plus, self.undo_b, self.redo_b, self.lost):
+        for b in (minus, self.percent, plus, self.undo_b, self.redo_b, self.clear_b, self.lost):
             row.pack_start(b, False, False, 0)
         self._island(row, start, end)
 
@@ -501,6 +503,7 @@ class Board(Gtk.Window):
         set_class(self.glass, "on", self.clear)
         self.undo_b.set_sensitive(bool(self.scene.done))
         self.redo_b.set_sensitive(bool(self.scene.undone))
+        self.clear_b.set_sensitive(bool(self.scene.els))
         self.percent.set_label(f"{self.zoom * 100:.0f}%")
         self.hint.set_text("Esc or a click elsewhere when done" if self.editing
                            else "Click for the next point. Enter or double-click to finish"
@@ -1511,6 +1514,14 @@ class Board(Gtk.Window):
         self.commit()
         self.changed()
 
+    def clear_all(self):
+        """Empty this canvas, as one undo step."""
+        self.set_tool(self.tool)     # settles a text or line that isn't finished
+        self.scene.remove(list(self.scene.els))
+        self.sel.clear()
+        self.commit()
+        self.changed()
+
     def reorder(self, where):
         self.scene.reorder(self.scene.with_riders(self.sel), where)
         self.commit()
@@ -1785,6 +1796,8 @@ class Board(Gtk.Window):
             self.paste()
         elif name == "d":
             self.duplicate()
+        elif name in ("Delete", "BackSpace"):
+            self.clear_all()
         elif name == "g":
             self.toggle_group(not shift)
         elif name == "bracketleft":
